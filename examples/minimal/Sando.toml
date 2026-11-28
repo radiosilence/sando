@@ -1,0 +1,18 @@
+[site]
+origin = "https://example.com"
+
+[app]
+package = "minimal"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[i18n]
+source = "en-GB"
+catalogues = "locales/{locale}/messages.po"
+locales = ["en-GB", "de-DE", "ar-EG"]
+
+[prerender]
+entries = ["/{locale}/", "/robots.txt"]

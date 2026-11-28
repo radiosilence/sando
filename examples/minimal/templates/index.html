@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ locale.code }}" dir="{{ locale.direction }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ locale.name }}</title>
+    <link rel="canonical" href="{{ canonical }}">
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <h1>{{ locale.name }}</h1>
+    {% if let Some(place) = locale.place %}
+      <p>{{ place }}</p>
+    {% endif %}
+    <nav>
+      <ul>
+        {% for other in locales %}
+          <li><a href="{{ other.url("/") }}" hreflang="{{ other.code }}" lang="{{ other.code }}">{{ other.name }}</a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+  </body>
+</html>

@@ -1,0 +1,9 @@
+[tools]
+rust = { version = "latest", components = "rustfmt,clippy" }
+just = "latest"
+lefthook = "latest"
+# Lints .github/workflows (`just check`); shellcheck checks the `run:` scripts.
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+# `just audit`, at the version CI runs.
+"cargo:cargo-audit" = "0.23.0"
