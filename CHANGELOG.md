@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1
+
+### Added
+
+- **Shell completions and `-C`.** `sdo completions <shell>` prints a completion script for bash, zsh, fish, elvish or PowerShell, generated from the binary so it matches the installed version. `-C DIR` runs any command as if started in `DIR`. Help is coloured as cargo's is and ends with examples.
+
+### Changed
+
+- **Releases publish to crates.io through trusted publishing, and sign the macOS binary.** The crates job takes a short-lived token from crates.io over OIDC rather than a stored `CARGO_REGISTRY_TOKEN`, so no registry credential lives in the repository. With the Apple secrets in place, a release again fails rather than ship an unsigned macOS `sdo`.
+
 ## 0.1.0
 
 ### Added
