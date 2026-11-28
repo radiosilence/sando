@@ -128,8 +128,18 @@ jobs:
             push|workflow_dispatch)
               # Only a 404 means the version is not out. Any other failure
               # stops the run: guessing either way releases twice or never.
+              # A version releases only once CHANGELOG.md has its section,
+              # which `just release` writes; 0.0.0 never has one. A bump
+              # merged without it is a mistake worth failing on; a manual run
+              # without it has nothing to release.
               if [ "$REF" = refs/heads/main ] && { [ "$EVENT" = workflow_dispatch ] || [ "$bumped" = true ]; }; then
-                if ! out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" 2>&1); then
+                if [ "$(grep -cFx "## $version" CHANGELOG.md)" -eq 0 ]; then
+                  if [ "$EVENT" = push ]; then
+                    echo "::error::the version is now $version, but CHANGELOG.md has no '## $version' section"
+                    exit 1
+                  fi
+                  echo "::notice::CHANGELOG.md has no '## $version' section -- releasing nothing"
+                elif ! out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" 2>&1); then
                   if [ "$(grep -c 'HTTP 404' <<< "$out")" -gt 0 ]; then
                     release=true
                   else

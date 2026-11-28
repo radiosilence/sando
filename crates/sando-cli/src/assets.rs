@@ -1,5 +1,7 @@
 //! The asset staging directory: `[assets].dir` copied in, then each step's
-//! `build` command run with `{assets}` naming it.
+//! `build` command run with `{assets}` naming it, as a single-quoted shell
+//! word so a path with spaces or quotes stays one argument, and with
+//! `SANDO_ASSETS` set to it.
 //!
 //! It lives under `target/sando/` beside the configuration, which Rust
 //! projects already ignore, and is rebuilt from nothing each time so a file
@@ -23,19 +25,22 @@ pub fn stage(project: &Project) -> anyhow::Result<PathBuf> {
         copy_dir(&project.root.join(&assets.dir), &staging)?;
     }
 
-    let placeholder = staging
-        .to_str()
-        .context("the staging directory's path is not UTF-8")?;
+    let placeholder = quote(
+        staging
+            .to_str()
+            .context("the staging directory's path is not UTF-8")?,
+    );
     for step in &project.config.steps {
         let Some(command) = &step.build else {
             continue;
         };
-        let command = command.replace("{assets}", placeholder);
+        let command = command.replace("{assets}", &placeholder);
         eprintln!("sdo: step {}: {command}", step.name);
         let status = Command::new("sh")
             .arg("-c")
             .arg(&command)
             .current_dir(&project.root)
+            .env("SANDO_ASSETS", &staging)
             .status()
             .with_context(|| format!("starting step {}", step.name))?;
         if !status.success() {
@@ -43,6 +48,12 @@ pub fn stage(project: &Project) -> anyhow::Result<PathBuf> {
         }
     }
     Ok(staging)
+}
+
+/// `text` as one POSIX shell word: single quotes, inside which only a single
+/// quote needs escaping, closed and reopened around `\'`.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
@@ -61,4 +72,37 @@ fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_staging_path_with_spaces_and_quotes_reaches_a_step_as_one_word() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path().join("it's a site");
+        std::fs::create_dir_all(&root).expect("creating the site");
+        std::fs::write(
+            root.join("Sando.toml"),
+            r#"[app]
+package = "hello"
+
+[[steps]]
+name = "touch"
+build = "touch {assets}/placeholder && touch \"$SANDO_ASSETS/variable\""
+"#,
+        )
+        .expect("writing Sando.toml");
+        let project = Project::discover(&root).expect("a valid configuration");
+        let staging = stage(&project).expect("the step runs");
+        assert!(
+            staging.join("placeholder").is_file(),
+            "{{assets}} named the staging directory"
+        );
+        assert!(
+            staging.join("variable").is_file(),
+            "SANDO_ASSETS named the staging directory"
+        );
+    }
 }

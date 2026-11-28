@@ -91,6 +91,69 @@ fn discovery_walks_up_to_the_nearest_configuration() {
 }
 
 #[test]
+fn a_symbolic_link_to_the_configuration_is_found() {
+    let real = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        real.path().join("shared.toml"),
+        "[app]\npackage = \"hello\"\n",
+    )
+    .expect("writing the configuration");
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    std::os::unix::fs::symlink(real.path().join("shared.toml"), dir.path().join(FILE))
+        .expect("linking Sando.toml");
+    let project = load(dir.path()).expect("the link is followed");
+    assert_eq!(project.file, dir.path().join(FILE));
+}
+
+#[test]
+fn an_unreadable_path_names_its_cause() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let error = Project::load(&dir.path().join(FILE))
+        .expect_err("there is no file")
+        .to_string();
+    assert!(error.starts_with("reading "), "{error}");
+    assert!(
+        error.contains("No such file or directory"),
+        "the I/O error is in the message: {error}"
+    );
+}
+
+#[test]
+fn site_origin_is_a_scheme_host_and_port_only() {
+    for origin in [
+        "https://example.com",
+        "http://localhost:3000",
+        "https://[::1]:8443",
+        "https://[::1]",
+    ] {
+        let dir = site(
+            &format!("[site]\norigin = \"{origin}\"\n\n[app]\npackage = \"hello\"\n"),
+            &[],
+        );
+        load(dir.path()).unwrap_or_else(|e| panic!("{origin} is an origin: {e}"));
+    }
+    for origin in [
+        "https://",
+        "https://:3000",
+        "https://example.com/",
+        "https://example.com/blog",
+        "https://example.com?x=1",
+        "https://example.com#top",
+        "https://user@example.com",
+        "https://example.com:",
+        "https://example.com:http",
+        "ftp://example.com",
+    ] {
+        let dir = site(
+            &format!("[site]\norigin = \"{origin}\"\n\n[app]\npackage = \"hello\"\n"),
+            &[],
+        );
+        let error = load(dir.path()).expect_err(origin);
+        assert!(error.contains("site.origin"), "{origin}: {error}");
+    }
+}
+
+#[test]
 fn the_lower_case_name_is_accepted() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     fs::write(dir.path().join(FILE_LOWER), "[app]\npackage = \"hello\"\n")
@@ -198,6 +261,52 @@ fn a_catalogue_for_an_unlisted_locale_is_refused() {
 }
 
 #[test]
+fn files_beside_the_catalogues_are_not_catalogues() {
+    let dir = site(I18N, &["en-GB", "de-DE", "ar-EG"]);
+    fs::write(dir.path().join("locales/messages.pot"), "").expect("writing a template");
+    fs::write(dir.path().join("locales/README.md"), "").expect("writing a README");
+    fs::create_dir_all(dir.path().join("locales/fr-FR")).expect("creating an empty directory");
+    load(dir.path()).expect("only a directory holding messages.po is a catalogue");
+}
+
+#[test]
+fn catalogues_at_the_root_are_checked_and_watched_without_the_root() {
+    let text = I18N.replace("locales/{locale}/messages.po", "{locale}/messages.po");
+    let dir = site(&text, &[]);
+    for code in ["en-GB", "de-DE", "ar-EG"] {
+        fs::create_dir_all(dir.path().join(code)).expect("creating a catalogue directory");
+        fs::write(dir.path().join(code).join("messages.po"), "").expect("writing a catalogue");
+    }
+    fs::create_dir_all(dir.path().join("target/release")).expect("creating target/");
+    fs::create_dir_all(dir.path().join("src")).expect("creating src/");
+    let project = load(dir.path()).expect("target/ and src/ are not catalogues");
+    assert_eq!(
+        project.watched(),
+        ["en-GB", "de-DE", "ar-EG"].map(|code| dir.path().join(code).join("messages.po")),
+        "each catalogue is watched, and the root is not"
+    );
+
+    fs::create_dir_all(dir.path().join("fr-FR")).expect("creating a catalogue directory");
+    fs::write(dir.path().join("fr-FR/messages.po"), "").expect("writing a catalogue");
+    let error = load(dir.path()).expect_err("fr-FR is not listed");
+    assert!(error.contains("fr-FR"), "{error}");
+}
+
+#[test]
+fn a_catalogue_directory_below_the_root_is_watched() {
+    let dir = site(I18N, &["en-GB", "de-DE", "ar-EG"]);
+    let project = load(dir.path()).expect("valid");
+    let watched = project.watched();
+    assert_eq!(watched.len(), 4, "{watched:?}");
+    assert_eq!(watched[0], dir.path().join("locales/en-GB/messages.po"));
+    assert_eq!(
+        watched[3],
+        dir.path().join("locales"),
+        "the listing directory, for added catalogues"
+    );
+}
+
+#[test]
 fn a_locale_code_must_be_canonical() {
     let text = I18N.replace(r#""de-DE""#, r#""de-de""#);
     let dir = site(&text, &["en-GB", "de-de", "ar-EG"]);
@@ -218,6 +327,39 @@ fn shell_braces_are_not_placeholders() {
     let text = "[app]\npackage = \"hello\"\n\n[[steps]]\nname = \"x\"\nbuild = \"find {assets} -exec touch {} \\\\; && echo ${HOME}\"\n";
     let dir = site(text, &[]);
     load(dir.path()).expect("{} and ${HOME} are the shell's");
+}
+
+#[test]
+fn awk_programs_and_shell_variables_are_not_placeholders() {
+    let text = r#"[app]
+command = "awk '{print}' log && echo ${out} ${assets} ${locale}"
+"#;
+    let dir = site(text, &[]);
+    load(dir.path()).expect("{print} and ${...} are the shell's");
+}
+
+#[test]
+fn a_near_miss_of_a_placeholder_suggests_it() {
+    let text = I18N.replace("/{locale}/cv", "/{locales}/cv");
+    let dir = site(&text, &["en-GB", "de-DE", "ar-EG"]);
+    let error = load(dir.path()).expect_err("{locales} is a typo");
+    assert!(error.contains("did you mean `{locale}`?"), "{error}");
+}
+
+#[test]
+fn a_placeholder_where_the_key_does_not_take_it_is_refused() {
+    let dir = site("[app]\ncommand = \"serve --root {assets}\"\n", &[]);
+    let error = load(dir.path()).expect_err("app.command takes no placeholders");
+    assert!(error.contains("app.command: `{assets}`"), "{error}");
+    assert!(error.contains("takes none"), "{error}");
+}
+
+#[test]
+fn substitution_leaves_shell_variables_alone() {
+    assert_eq!(
+        substitute("cp {assets}/a ${assets}/b", "assets", "'/x'"),
+        "cp '/x'/a ${assets}/b"
+    );
 }
 
 #[test]

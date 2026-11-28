@@ -11,7 +11,7 @@
 //! to run again. [`include_config!`](crate::include_config) includes the file.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::config::{Error, Project};
 
@@ -25,11 +25,11 @@ pub fn configure() -> Result<Project, Error> {
     // Before loading, so a fix to a broken file reruns the script.
     println!("cargo::rerun-if-changed={}", file.display());
     let project = Project::load(&file)?;
-    for dir in watched(&project) {
-        println!("cargo::rerun-if-changed={}", dir.display());
+    for path in project.watched() {
+        println!("cargo::rerun-if-changed={}", path.display());
     }
     let path = out.join("sando.rs");
-    std::fs::write(&path, generate(&project)).map_err(|source| Error::Read { path, source })?;
+    std::fs::write(&path, generate(&project)).map_err(|source| Error::Write { path, source })?;
     Ok(project)
 }
 
@@ -41,22 +41,6 @@ fn env_path(name: &str) -> PathBuf {
         .unwrap_or_else(|| {
             panic!("{name} is unset: sando::build::configure() runs in a build script")
         })
-}
-
-/// The catalogue directory, whose entries are checked against the locales,
-/// so adding or removing a locale's catalogue reruns the check.
-fn watched(project: &Project) -> Vec<PathBuf> {
-    let Some(pattern) = project
-        .config
-        .i18n
-        .as_ref()
-        .and_then(|i| i.catalogues.as_deref())
-    else {
-        return Vec::new();
-    };
-    let before = pattern.split_once("{locale}").map_or(pattern, |(b, _)| b);
-    let dir = before.rsplit_once('/').map_or("", |(dir, _)| dir);
-    vec![project.root.join(Path::new(dir))]
 }
 
 /// The constants, as Rust source. `{:?}` on a `str` writes a valid Rust

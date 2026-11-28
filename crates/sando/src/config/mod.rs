@@ -37,8 +37,15 @@ pub enum Error {
     #[error("{} has both {FILE} and {FILE_LOWER}; keep one", dir.display())]
     Ambiguous { dir: PathBuf },
     /// The file or a directory it names could not be read.
-    #[error("reading {}", path.display())]
+    #[error("reading {}: {source}", path.display())]
     Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// A file generated from the configuration could not be written.
+    #[error("writing {}: {source}", path.display())]
+    Write {
         path: PathBuf,
         #[source]
         source: std::io::Error,
@@ -254,6 +261,19 @@ impl Project {
         })
     }
 
+    /// The files and directories whose change means resolving again, besides
+    /// the configuration itself.
+    pub fn watched(&self) -> Vec<PathBuf> {
+        match self.config.i18n.as_ref() {
+            Some(I18n {
+                catalogues: Some(pattern),
+                locales,
+                ..
+            }) => i18n::watched(pattern, locales, &self.root),
+            _ => Vec::new(),
+        }
+    }
+
     /// The app's own `[ext.<name>]` table, read into `T`. `T` decides how
     /// strict to be; `#[serde(deny_unknown_fields)]` makes a typo an error.
     pub fn ext<T: DeserializeOwned>(&self, name: &str) -> Result<T, Error> {
@@ -282,7 +302,8 @@ impl Project {
 ///
 /// Names are compared exactly from a directory listing, since on a
 /// case-insensitive file system asking for `Sando.toml` also finds
-/// `sando.toml`, which would hide a directory that has both.
+/// `sando.toml`, which would hide a directory that has both. A symbolic link
+/// to a file counts as the file.
 pub fn find(start: &Path) -> Result<PathBuf, Error> {
     for dir in start.ancestors() {
         let entries = match std::fs::read_dir(dir) {
@@ -297,7 +318,7 @@ pub fn find(start: &Path) -> Result<PathBuf, Error> {
         };
         let names: BTreeSet<_> = entries
             .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .filter(|e| e.path().is_file())
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|n| n == FILE || n == FILE_LOWER)
             .collect();
@@ -336,6 +357,27 @@ fn parse(text: &str) -> Result<Config, String> {
             format!("{path}: {message}{at}")
         }
     })
+}
+
+/// `http://` or `https://`, a host, and an optional `:port`, with no path,
+/// query, fragment or user information: what a URL's own path is joined to.
+fn is_origin(origin: &str) -> bool {
+    let Some(authority) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    if authority.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        // An IPv6 literal's colons are inside its brackets.
+        Some((host, port)) if host.ends_with(']') || !host.contains(':') => (host, Some(port)),
+        _ => (authority, None),
+    };
+    let port_ok = port.is_none_or(|p| !p.is_empty() && p.parse::<u16>().is_ok());
+    !host.is_empty() && port_ok
 }
 
 /// What serde cannot check: how keys relate, and what they point at.
@@ -381,11 +423,10 @@ fn check(config: &Config, root: &Path) -> Result<Launch, String> {
     }
 
     if let Some(origin) = &config.site.origin
-        && (!(origin.starts_with("https://") || origin.starts_with("http://"))
-            || origin.ends_with('/'))
+        && !is_origin(origin)
     {
         return Err(format!(
-            "site.origin: {origin:?} is not an origin such as https://example.com (a scheme, a host, no trailing slash)"
+            "site.origin: {origin:?} is not an origin such as https://example.com (a scheme, a host and an optional port, with nothing after them)"
         ));
     }
 
