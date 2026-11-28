@@ -113,9 +113,11 @@ jobs:
           # manual run on main, which is how a failed release is retried:
           # whatever version is not out yet. The GitHub release is published
           # last, so it is the record of a finished release.
+          # A parent with no Cargo.toml (the repository's first commits) is
+          # not a bump: releasing starts with a release pull request.
           version=$(version_of < Cargo.toml)
           bumped=false
-          if [ "$(git show HEAD^1:Cargo.toml 2>/dev/null | version_of)" != "$version" ]; then
+          if previous=$(git show HEAD^1:Cargo.toml 2>/dev/null) && [ "$(version_of <<< "$previous")" != "$version" ]; then
             bumped=true
           fi
           case "$EVENT" in
