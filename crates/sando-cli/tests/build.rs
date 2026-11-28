@@ -120,7 +120,10 @@ fn the_crawl_follows_pages_stylesheets_manifests_and_entries_on_the_app_alone() 
 <a href="https://example.com/about/">About</a> <a href="https://elsewhere.example/">Away</a>
 <img srcset="/small.png 1x, /large.png 2x"> <a href="mailto:me@example.com">Mail</a>"#,
             ),
-            ("about/index.html", r#"<a href="../">Home</a>"#),
+            (
+                "about/index.html",
+                r#"<a href="../">Home</a> <a href="../with space.txt">Space</a>"#,
+            ),
             ("css/site.css", "body{background:url(../bg.png)}"),
             (
                 "manifest.json",
@@ -131,6 +134,10 @@ fn the_crawl_follows_pages_stylesheets_manifests_and_entries_on_the_app_alone() 
             ("small.png", "small"),
             ("large.png", "large"),
             ("unlinked.txt", "declared"),
+            (
+                "with space.txt",
+                "encoded on the way out, decoded on the way in",
+            ),
             ("orphan.txt", "nothing links this"),
         ],
     );
@@ -151,6 +158,7 @@ fn the_crawl_follows_pages_stylesheets_manifests_and_entries_on_the_app_alone() 
         "small.png",
         "large.png",
         "unlinked.txt",
+        "with space.txt",
     ] {
         assert!(dist.join(file).is_file(), "{file} is written");
     }

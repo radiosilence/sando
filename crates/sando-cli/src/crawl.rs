@@ -22,7 +22,22 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use sando::pipeline::{css_references, json_references};
+
+/// What a link may hold that a request line may not, encoded on the way out.
+/// `%` is not among them, so a link already encoded is sent as written.
+const UNSAFE: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'<')
+    .add(b'>')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}')
+    .add(b'|')
+    .add(b'\\')
+    .add(b'^');
 
 /// Generous for one page, since a slow page is the app's to fix, not a
 /// reason to fail its build; short of hanging the build on one that never
@@ -98,7 +113,7 @@ pub fn crawl(
     let mut pages = 0;
     let mut broken = Vec::new();
     while let Some(path) = queue.pop_front() {
-        let url = format!("http://{addr}{path}");
+        let url = format!("http://{addr}{}", utf8_percent_encode(&path, UNSAFE));
         let mut response = agent
             .get(&url)
             .call()
@@ -179,7 +194,8 @@ const ATTRIBUTES: &[&str] = &["href", "src", "srcset", "poster", "content"];
 
 /// The values of [`ATTRIBUTES`], quoted or not, with the character
 /// references a URL can hold decoded. An attribute counts only after
-/// whitespace, so `data-src` is not read as `src`.
+/// whitespace, so `data-src` is not read as `src`, and `content` only when
+/// its value is a root path or an absolute URL.
 fn html_links(html: &str) -> Vec<String> {
     let bytes = html.as_bytes();
     let mut out = Vec::new();
@@ -194,7 +210,13 @@ fn html_links(html: &str) -> Vec<String> {
                 continue;
             };
             let value = decode_references(value);
-            if *name == "srcset" {
+            if *name == "content" {
+                // A meta's content is a link only when it says so: og:url and
+                // og:image are absolute, and `width=device-width` is not a path.
+                if value.starts_with('/') || value.contains("://") {
+                    out.push(value);
+                }
+            } else if *name == "srcset" {
                 out.extend(
                     value
                         .split(',')
@@ -379,6 +401,7 @@ mod tests {
     fn html_links_are_read_from_url_attributes_quoted_or_not() {
         let html = r#"<a href="/a">x</a><img src='/b.png' srcset="/c.png 1x, /d.png 2x" data-src="/no">
 <link rel=stylesheet href=/e.css><meta property="og:image" content="https://example.com/f.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <a HREF="/g?x=1&amp;y=2">href=/not-an-attribute</a> src is a word"#;
         assert_eq!(
             html_links(html),
