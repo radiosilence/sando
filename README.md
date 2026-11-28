@@ -1,6 +1,6 @@
 # sando
 
-A toolchain for server-rendered sites written in Rust with [askama](https://github.com/askama-rs/askama). It follows Vite's model rather than Next's: the app is an ordinary binary that serves HTTP, and `sdo` builds it, runs it and, in time, reloads it during development and crawls it into a static `dist/`. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites written in Rust with [askama](https://github.com/askama-rs/askama). It follows Vite's model rather than Next's: the app is an ordinary binary that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/` and, in time, reloads it during development. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
 ## Why
 
@@ -15,7 +15,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | Variable | Meaning |
 |---|---|
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
-| `SANDO_ASSETS` | The directory of built assets. |
+| `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
 `sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -26,10 +26,33 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | Command | Does |
 |---|---|
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
-| `sdo serve [--addr ADDR]` | Stages the assets, runs each step's `build`, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
+| `sdo build` | Publishes the assets, builds the app in release mode, runs it on a free loopback port and crawls it into `dist/` beside `Sando.toml`, then stops it with SIGINT (below). |
+| `sdo serve [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
 
-`sdo dev` and `sdo build` are the next stage of the plan.
+`sdo dev` is the next stage of the plan.
+
+## Assets
+
+`sdo build` and `sdo serve` copy `[assets].dir` into a staging directory, run each step's `build` there, and publish everything staged into the directory the app gets as `SANDO_ASSETS`:
+
+- **Every asset is published as `name.hash.ext`**, where the hash is the first four bytes of the SHA-256 of the published bytes, so a URL names one version and can be cached for a year. `[assets].fixed` lists those published under their own names because something outside the site asks for them by name: `favicon.ico`, `robots.txt`.
+- **References between assets are rewritten** before the referring file is hashed: `url()` and `@import` in a stylesheet, and the strings in a web manifest (`*.webmanifest`, `manifest.json`). A reference counts when it names a staged file by a root path, a relative path or a URL on `[site].origin`; only its file name changes, so its form, query and fragment stay as written, and a reference to anything else is left alone. A stylesheet's name therefore changes when a font it names changes.
+- **`sando-manifest.json`** in the published directory maps each source path to its published path. Only published names are served, so neither the manifest nor a source name answers.
+
+Steps write sources and the app reads published names, so they are separate directories under `target/sando/` and a step that runs again never finds a published file among its inputs.
+
+## Prerendering
+
+`sdo build` crawls the running app over HTTP from `/` and every `[prerender].entries` path, so `dist/` is exactly what the deployed server answers, headers and middleware included. Everything in it comes from the crawl: `dist/` is cleared first.
+
+- **Links are followed** from HTML (`href`, `src`, `srcset`, `poster`, and a meta's `content`, which carries Open Graph URLs), stylesheets (`url()`, `@import`) and JSON responses such as a web manifest (strings that are paths, and relative `src` and `start_url`). Only the app's own paths are followed: root paths, relative paths and absolute URLs on `[site].origin`.
+- **An HTML response is a page**, written as `<path>/index.html`; anything else is written at its path. `/cv` and `/cv/` are one page, fetched as first found.
+- **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
+
+- **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
+
+sando cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
 
 ## Sando.toml
 
@@ -84,6 +107,8 @@ sando = "0.1"
 sando = { version = "0.1", features = ["build"] }
 ```
 
+The default feature is `listener`; `assets` adds `sando::Assets`.
+
 `build.rs`:
 
 ```rust
@@ -106,6 +131,16 @@ for locale in LOCALES {
 }
 axum::serve(sando::listener().await?, router).await?;
 ```
+
+`sando::Assets` reads the manifest in `SANDO_ASSETS`. `href("style.css")` returns `/style.1a2b3c4d.css` and panics, listing the names it has, on a name it does not, since templates name assets as literals. `service()` is a tower service serving the published names: a hashed one with `public, max-age=31536000, immutable`, a fixed one for an hour, anything else 404.
+
+```rust
+let assets = sando::Assets::from_env()?;
+let stylesheet = assets.href("style.css");
+let app = router.fallback_service(assets.service());
+```
+
+A debug build reads the manifest again when it changes, which is what lets `sdo dev` swap a stylesheet without restarting the app.
 
 A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/minimal` is a whole site.
 
@@ -132,9 +167,10 @@ sdo completions fish > ~/.config/fish/completions/sdo.fish
 ## Layout
 
 ```
-crates/sando/       the library: config (discovery, parsing, CLDR names), build (codegen), listener
-crates/sando-cli/   the sdo binary; tests/ runs sdo serve on the example end to end
-examples/minimal/   a site on sando, which the end-to-end tests build and serve
+crates/sando/       the library: config (discovery, parsing, CLDR names), build (codegen),
+                    listener, Assets, and the pipeline's hashing and rewriting
+crates/sando-cli/   the sdo binary; tests/ runs sdo serve and sdo build end to end
+examples/minimal/   a site on sando, which the end-to-end tests build, serve and crawl
 scripts/            changelog, versions and release
 changelog.d/        changelog fragments (CHANGELOG.md is generated)
 ```

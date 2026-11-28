@@ -1,5 +1,5 @@
-//! `sdo`: builds a server-rendered site, runs it, and (in time) reloads it
-//! and crawls it into `dist/`.
+//! `sdo`: builds a server-rendered site, runs it, crawls it into `dist/`,
+//! and (in time) reloads it.
 //!
 //! The app is any program that serves HTTP. `sdo` tells it where to listen
 //! (`SANDO_ADDR`) and where its built assets are (`SANDO_ASSETS`), and waits
@@ -8,6 +8,7 @@
 
 mod app;
 mod assets;
+mod crawl;
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -63,6 +64,8 @@ struct Cli {
 enum Command {
     /// Validate Sando.toml and show what it resolves to.
     Check,
+    /// Build the assets and the app, and crawl the app into dist/.
+    Build,
     /// Build the assets and the app in release mode, and run it.
     Serve {
         /// The address to listen on, over `[serve].addr` (default 127.0.0.1:3000).
@@ -128,10 +131,32 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let (cwd, project) = discover()?;
             print(|out| check(out, &project, &cwd))
         }
+        Command::Build => {
+            let assets = assets::build(&project)?;
+            let program = app::build(&project)?;
+            let dist = project.root.join("dist");
+            let summary = app::with_app(&project, program, &assets, |addr| {
+                eprintln!("sdo: crawling http://{addr}");
+                crawl::crawl(
+                    addr,
+                    &project.entries,
+                    project.config.site.origin.as_deref(),
+                    &dist,
+                )
+            })?;
+            let shown = dist.strip_prefix(&cwd).unwrap_or(&dist);
+            println!(
+                "Prerendered {} pages and {} assets into {}",
+                summary.pages,
+                summary.files,
+                shown.display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Serve { addr } => {
             let (_, project) = discover()?;
             let addr = addr.or(project.config.serve.addr).unwrap_or(DEFAULT_ADDR);
-            let assets = assets::stage(&project)?;
+            let assets = assets::build(&project)?;
             let program = app::build(&project)?;
             app::serve(&project, program, addr, &assets)
         }

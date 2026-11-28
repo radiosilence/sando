@@ -9,16 +9,29 @@
 //!   [`include_config!`] brings into the app. A template that names a locale
 //!   field that does not exist then fails to compile.
 //! - [`listener`] (feature `listener`, on by default) binds where `sdo` says.
+//! - [`Assets`] (feature `assets`) gives templates the published name of
+//!   each asset and serves them.
+//! - [`pipeline`] (feature `pipeline`) is the hashing and rewriting `sdo`
+//!   publishes assets with.
 //!
 //! The types below are what the generated constants are made of. They carry
 //! no dependencies, so an app pays for nothing it does not call.
 
+#[cfg(feature = "assets")]
+mod assets;
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "config")]
 pub mod config;
 #[cfg(feature = "listener")]
 mod listener;
+#[cfg(any(feature = "assets", feature = "pipeline"))]
+pub mod manifest;
+#[cfg(feature = "pipeline")]
+pub mod pipeline;
+
+#[cfg(feature = "assets")]
+pub use assets::{AssetService, Assets, AssetsError, Body as AssetBody, HOUR, IMMUTABLE};
 
 #[cfg(feature = "listener")]
 pub use listener::{ListenerError, listener};

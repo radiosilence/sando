@@ -20,10 +20,12 @@ anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 nix.workspace = true
-sando = { workspace = true, features = ["config"] }
+percent-encoding.workspace = true
+sando = { workspace = true, features = ["config", "pipeline"] }
 serde = { workspace = true }
 serde_json.workspace = true
 signal-hook.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -131,12 +131,6 @@ fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<
 
 /// Starts the app, waits for it to be ready, then waits for it to exit,
 /// passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
-///
-/// The app runs in a process group of its own, so a Ctrl-C at the terminal
-/// reaches `sdo` alone and the app receives each signal exactly once, from
-/// here, along with anything it started. Its stdin is not the terminal: a
-/// background process group reading or configuring the terminal is stopped
-/// by SIGTTIN or SIGTTOU.
 pub fn serve(
     project: &Project,
     program: Program,
@@ -150,58 +144,138 @@ pub fn serve(
         Err(error) if error.kind() == ErrorKind::AddrInUse => bail!("{addr} is already in use"),
         Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
     }
-
-    let mut command = match program {
-        Program::Binary(path) => Command::new(path),
-        Program::Shell(script) => {
-            let mut command = Command::new("sh");
-            command.arg("-c").arg(script);
-            command
-        }
-    };
-    command
-        .current_dir(&project.root)
-        .env("SANDO_ADDR", addr.to_string())
-        .env("SANDO_ASSETS", assets)
-        .stdin(Stdio::null())
-        .process_group(0);
-
-    let mut signals = Signals::new(FORWARDED).context("installing signal handlers")?;
-    let mut child = command.spawn().context("starting the app")?;
-    let group = Pid::from_raw(i32::try_from(child.id()).context("the app's process id")?);
-    let forwarded = Arc::new(AtomicBool::new(false));
-    let handle = signals.handle();
-    let forwarder = std::thread::spawn({
-        let forwarded = Arc::clone(&forwarded);
-        move || {
-            for signal in signals.forever() {
-                let Ok(signal) = Signal::try_from(signal) else {
-                    continue;
-                };
-                forwarded.store(true, Ordering::SeqCst);
-                // The group is gone once the app has exited, which is not an error.
-                let _ = killpg(group, signal);
-            }
-        }
-    });
-
+    let mut app = Started::spawn(project, program, addr, assets)?;
     let outcome = run(
-        &mut child,
-        group,
+        &mut app.child,
+        app.group,
         addr,
         &project.config.app.ready,
-        &forwarded,
+        &app.forwarded,
     );
-    handle.close();
-    let _ = forwarder.join();
+    app.finish();
     outcome
+}
+
+/// Starts the app on a free loopback port, waits for it to be ready, runs
+/// `work` against its address and stops it, however `work` ends: SIGINT to
+/// its group, then SIGTERM and SIGKILL, each after [`STOP_TIMEOUT`], for
+/// whatever has not stopped.
+///
+/// A signal to `sdo` meanwhile is passed on as `serve` passes it, and the
+/// work then fails as `interrupted`.
+pub fn with_app<T>(
+    project: &Project,
+    program: Program,
+    assets: &Path,
+    work: impl FnOnce(SocketAddr) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    // A port the kernel chose and released. Another process could take it
+    // before the app binds it; readiness would then fail rather than pass,
+    // since that process does not answer `[app].ready` with 200 by chance.
+    let addr = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
+        .context("finding a free port on loopback")?;
+    let mut app = Started::spawn(project, program, addr, assets)?;
+    let outcome = match wait_ready(&mut app.child, addr, &project.config.app.ready) {
+        Ok(()) => work(addr),
+        Err(error) => Err(error),
+    };
+    // SIGINT says the work is done. SIGTERM asks a service to drain, and the
+    // standard (§7) has it serve on for an ingress to drop its endpoint, which
+    // nothing here needs; Ctrl-C skips that. SIGTERM, then SIGKILL, follow for
+    // an app that does not stop on SIGINT.
+    let stopped = stop(
+        &mut app.child,
+        app.group,
+        &[Signal::SIGINT, Signal::SIGTERM],
+    );
+    let interrupted = app.forwarded.load(Ordering::SeqCst);
+    app.finish();
+    if interrupted {
+        bail!("interrupted");
+    }
+    let value = outcome?;
+    stopped?;
+    Ok(value)
+}
+
+/// A running app with `sdo`'s signals passed on to its process group.
+///
+/// The app runs in a process group of its own, so a Ctrl-C at the terminal
+/// reaches `sdo` alone and the app receives each signal exactly once, from
+/// here, along with anything it started. Its stdin is not the terminal: a
+/// background process group reading or configuring the terminal is stopped
+/// by SIGTTIN or SIGTTOU.
+struct Started {
+    child: Child,
+    group: Pid,
+    /// Whether a signal has been passed on.
+    forwarded: Arc<AtomicBool>,
+    handle: signal_hook::iterator::Handle,
+    forwarder: std::thread::JoinHandle<()>,
+}
+
+impl Started {
+    fn spawn(
+        project: &Project,
+        program: Program,
+        addr: SocketAddr,
+        assets: &Path,
+    ) -> anyhow::Result<Self> {
+        let mut command = match program {
+            Program::Binary(path) => Command::new(path),
+            Program::Shell(script) => {
+                let mut command = Command::new("sh");
+                command.arg("-c").arg(script);
+                command
+            }
+        };
+        command
+            .current_dir(&project.root)
+            .env("SANDO_ADDR", addr.to_string())
+            .env("SANDO_ASSETS", assets)
+            .stdin(Stdio::null())
+            .process_group(0);
+
+        let mut signals = Signals::new(FORWARDED).context("installing signal handlers")?;
+        let child = command.spawn().context("starting the app")?;
+        let group = Pid::from_raw(i32::try_from(child.id()).context("the app's process id")?);
+        let forwarded = Arc::new(AtomicBool::new(false));
+        let handle = signals.handle();
+        let forwarder = std::thread::spawn({
+            let forwarded = Arc::clone(&forwarded);
+            move || {
+                for signal in signals.forever() {
+                    let Ok(signal) = Signal::try_from(signal) else {
+                        continue;
+                    };
+                    forwarded.store(true, Ordering::SeqCst);
+                    // The group is gone once the app has exited, which is not an error.
+                    let _ = killpg(group, signal);
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            group,
+            forwarded,
+            handle,
+            forwarder,
+        })
+    }
+
+    /// Stops passing signals on.
+    fn finish(self) {
+        self.handle.close();
+        let _ = self.forwarder.join();
+    }
 }
 
 /// Signals passed on to the app's group. One of these ending the app is how
 /// it was asked to stop, so exiting on it is success.
 const FORWARDED: [i32; 4] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT];
 
-/// How long the app's group has to exit after SIGTERM before SIGKILL.
+/// How long the app's group has to exit after each signal before the next.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn run(
@@ -221,7 +295,7 @@ fn run(
             return Ok(exit_code(status));
         }
         eprintln!("sdo: {error:#}");
-        stop(child, group)?;
+        stop(child, group, &[Signal::SIGTERM])?;
         return Ok(ExitCode::FAILURE);
     }
     if target == addr {
@@ -245,28 +319,45 @@ fn exit_code(status: ExitStatus) -> ExitCode {
     }
 }
 
-/// SIGTERM to the app's group, then SIGKILL to whatever is left of it after
-/// [`STOP_TIMEOUT`]. Returns the app's status.
-fn stop(child: &mut Child, group: Pid) -> anyhow::Result<ExitStatus> {
-    let _ = killpg(group, Signal::SIGTERM);
-    let deadline = Instant::now() + STOP_TIMEOUT;
+/// Signals to the app's group in turn, each given [`STOP_TIMEOUT`] to empty
+/// it before the next, then SIGKILL to whatever is left. Returns the app's
+/// status.
+fn stop(child: &mut Child, group: Pid, signals: &[Signal]) -> anyhow::Result<ExitStatus> {
     let mut status = None;
-    // Neither the app nor the rest of its group can be waited on with a
-    // timeout, so both are polled: the app until it exits, the group (by
-    // signal 0, once the app is reaped) until it is empty.
+    for &signal in signals {
+        let _ = killpg(group, signal);
+        if stopped_within(child, group, &mut status)? {
+            return finished(child, status);
+        }
+    }
+    let _ = killpg(group, Signal::SIGKILL);
+    finished(child, status)
+}
+
+/// Whether the app has exited and its group is empty within [`STOP_TIMEOUT`].
+/// Neither can be waited on with a timeout, so both are polled: the app until
+/// it exits, the group (by signal 0, once the app is reaped) until it is empty.
+fn stopped_within(
+    child: &mut Child,
+    group: Pid,
+    status: &mut Option<ExitStatus>,
+) -> anyhow::Result<bool> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
         if status.is_none() {
-            status = child.try_wait().context("checking on the app")?;
+            *status = child.try_wait().context("checking on the app")?;
         }
         if status.is_some() && killpg(group, None).is_err() {
-            break;
+            return Ok(true);
         }
         if Instant::now() >= deadline {
-            let _ = killpg(group, Signal::SIGKILL);
-            break;
+            return Ok(false);
         }
         std::thread::sleep(PROBE_INTERVAL);
     }
+}
+
+fn finished(child: &mut Child, status: Option<ExitStatus>) -> anyhow::Result<ExitStatus> {
     match status {
         Some(status) => Ok(status),
         None => child.wait().context("waiting for the app"),

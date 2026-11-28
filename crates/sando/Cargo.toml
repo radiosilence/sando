@@ -16,11 +16,24 @@ listener = ["dep:tokio", "dep:listenfd"]
 # Parsing and validating Sando.toml, and deriving locale names from CLDR,
 # for sdo and build scripts.
 config = ["dep:serde", "dep:toml", "dep:serde_path_to_error", "dep:icu_locale", "dep:writeable"]
+# `sando::Assets`, for the app at run time: asset URLs for templates, and a
+# tower service serving the published directory.
+assets = ["dep:serde_json", "dep:bytes", "dep:http", "dep:http-body-util", "dep:percent-encoding", "dep:tower-http", "dep:tower-service"]
+# Hashing assets and rewriting the references between them, for sdo.
+pipeline = ["dep:serde_json", "dep:sha2"]
 # `sando::build::configure()`, for an app's build script: config, plus the
 # generated constants.
 build = ["config"]
 
 [dependencies]
+bytes = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true, features = ["fs"] }
+tower-service = { workspace = true, optional = true }
 icu_locale = { workspace = true, optional = true }
 listenfd = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -33,6 +46,7 @@ writeable = { workspace = true, optional = true }
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+http-body-util.workspace = true
 
 [package.metadata.docs.rs]
 all-features = true

@@ -1,15 +1,12 @@
 //! The smallest site on sando: one page per locale from `Sando.toml`, and
-//! the built assets. `sdo serve` builds and runs it; the end-to-end tests do
-//! the same.
-
-use std::path::PathBuf;
+//! the built assets at their hashed names. `sdo serve` builds and runs it,
+//! `sdo build` crawls it into `dist/`; the end-to-end tests do both.
 
 use askama::Template;
 use axum::Router;
 use axum::response::Html;
 use axum::routing::get;
-use sando::Locale;
-use tower_http::services::ServeDir;
+use sando::{Assets, Locale};
 
 sando::include_config!();
 
@@ -19,13 +16,15 @@ struct Index {
     locale: &'static Locale,
     locales: &'static [Locale],
     canonical: String,
+    stylesheet: String,
 }
 
-fn index(locale: &'static Locale) -> Html<String> {
+fn index(locale: &'static Locale, assets: &Assets) -> Html<String> {
     let page = Index {
         locale,
         locales: LOCALES,
         canonical: format!("{ORIGIN}{}", locale.url("/")),
+        stylesheet: assets.href("style.css"),
     };
     Html(
         page.render()
@@ -35,15 +34,17 @@ fn index(locale: &'static Locale) -> Html<String> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let assets = std::env::var_os("SANDO_ASSETS")
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow::anyhow!("SANDO_ASSETS is not set; run the site with `sdo serve`"))?;
+    let assets = Assets::from_env()?;
 
     let mut app = Router::new().route("/healthz", get(|| async { "ok" }));
     for locale in LOCALES {
-        app = app.route(&locale.url("/"), get(move || async move { index(locale) }));
+        let assets = assets.clone();
+        app = app.route(
+            &locale.url("/"),
+            get(move || async move { index(locale, &assets) }),
+        );
     }
-    let app = app.fallback_service(ServeDir::new(assets));
+    let app = app.fallback_service(assets.service());
 
     let listener = sando::listener().await?;
     axum::serve(listener, app)
