@@ -1,5 +1,5 @@
 //! The asset pipeline's hashing and rewriting, for `sdo`: the staged assets
-//! in, the published directory and its [manifest](crate::manifest) out.
+//! in, the published directory and its [`manifest`] out.
 //!
 //! Each asset is published as `name.hash.ext`, where the hash is the first
 //! four bytes of the SHA-256 of what is published, in hex, so a URL names

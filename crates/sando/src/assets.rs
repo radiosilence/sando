@@ -2,7 +2,7 @@
 //! tower service that serves them.
 //!
 //! `sdo` publishes the assets into the directory `SANDO_ASSETS` names, with a
-//! [manifest](crate::manifest) of the name each was published under. A
+//! [`manifest`] of the name each was published under. A
 //! hashed name never changes its bytes, so it is served to be cached for a
 //! year; a fixed name may, so it is served for an hour.
 //!
