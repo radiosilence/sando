@@ -8,4 +8,4 @@
 
 ### Changed
 
-- **The macOS `sdo` ships unsigned until the signing secrets are set.** A release no longer fails for want of the Apple signing secrets: the macOS build is signed and notarised when they are present, and published unsigned with a warning otherwise. Installs through mise, cargo-binstall or curl are unaffected; a browser download needs `xattr -d com.apple.quarantine sdo`.
+- **A release needs only `RELEASE_TOKEN`.** Without the Apple signing secrets the macOS `sdo` is published unsigned with a warning; installs through mise, cargo-binstall or curl are unaffected, and a browser download needs `xattr -d com.apple.quarantine sdo`. Without `CARGO_REGISTRY_TOKEN` crates.io is skipped with a warning and the GitHub release carries the binaries alone. Adding either secret turns its step on with no other change.
