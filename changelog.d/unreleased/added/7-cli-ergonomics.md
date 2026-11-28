@@ -1,0 +1,1 @@
+- **Shell completions and `-C`.** `sdo completions <shell>` prints a completion script for bash, zsh, fish, elvish or PowerShell, generated from the binary so it matches the installed version. `-C DIR` runs any command as if started in `DIR`. Help is coloured as cargo's is and ends with examples.

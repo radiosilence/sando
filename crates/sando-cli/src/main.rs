@@ -10,25 +10,53 @@ mod app;
 mod assets;
 mod crawl;
 
+use std::io::Write;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use clap::{Parser, Subcommand};
+use clap::builder::styling::{AnsiColor, Styles};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
 use sando::config::{Launch, Project};
 
 /// Where `sdo serve` listens when neither `--addr` nor `[serve].addr` says.
 const DEFAULT_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 3000);
 
+/// Cargo's colours, so `sdo` reads like the tool it sits beside.
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default())
+    .error(AnsiColor::Red.on_default().bold())
+    .valid(AnsiColor::Cyan.on_default().bold())
+    .invalid(AnsiColor::Yellow.on_default().bold());
+
+const EXAMPLES: &str = "\
+Examples:
+  sdo check                      Validate Sando.toml and show what it resolves to
+  sdo build                      Prerender the site into dist/
+  sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
+  sdo -C sites/blog serve        Run the site in another directory
+  sdo completions zsh > ~/.zfunc/_sdo
+
+Sando.toml is found by walking up from the current directory.";
+
 #[derive(Parser)]
 #[command(
     name = "sdo",
     version,
-    about = "Build, run and prerender a server-rendered site"
+    about = "Build, run and prerender a server-rendered site",
+    styles = STYLES,
+    after_help = EXAMPLES,
+    propagate_version = true
 )]
 struct Cli {
+    /// Run as if started in DIR.
+    #[arg(short = 'C', global = true, value_name = "DIR", value_hint = ValueHint::DirPath)]
+    dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -42,9 +70,34 @@ enum Command {
     /// Build the assets and the app in release mode, and run it.
     Serve {
         /// The address to listen on, over `[serve].addr` (default 127.0.0.1:3000).
-        #[arg(long)]
+        #[arg(long, value_name = "ADDR")]
         addr: Option<SocketAddr>,
     },
+    /// Print a completion script for a shell to stdout.
+    #[command(after_help = "\
+Install, for example:
+  bash  sdo completions bash > ~/.local/share/bash-completion/completions/sdo
+  zsh   sdo completions zsh > ~/.zfunc/_sdo   (with ~/.zfunc on $fpath)
+  fish  sdo completions fish > ~/.config/fish/completions/sdo.fish")]
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+}
+
+/// Writes to stdout, treating a reader that has gone (`sdo check | head`) as
+/// the end of the output rather than an error: `println!` panics on it, and
+/// Rust ignores SIGPIPE, so the shell's usual quiet exit has to be written.
+fn print(
+    write: impl FnOnce(&mut std::io::StdoutLock<'static>) -> std::io::Result<()>,
+) -> anyhow::Result<ExitCode> {
+    let mut out = std::io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
+        result => result
+            .context("writing to stdout")
+            .map(|()| ExitCode::SUCCESS),
+    }
 }
 
 fn main() -> ExitCode {
@@ -59,14 +112,28 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    let cwd = std::env::current_dir().context("reading the current directory")?;
-    let project = Project::discover(&cwd)?;
+    // Changing directory rather than threading a path through, so cargo, the
+    // steps and the app all start where `-C` says, as with `git -C`.
+    if let Some(dir) = &cli.dir {
+        std::env::set_current_dir(dir).with_context(|| format!("changing to {}", dir.display()))?;
+    }
+    let discover = || -> anyhow::Result<(PathBuf, Project)> {
+        let cwd = std::env::current_dir().context("reading the current directory")?;
+        let project = Project::discover(&cwd)?;
+        Ok((cwd, project))
+    };
     match cli.command {
+        Command::Completions { shell } => {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut script);
+            print(|out| out.write_all(&script))
+        }
         Command::Check => {
-            check(&project, &cwd);
-            Ok(ExitCode::SUCCESS)
+            let (cwd, project) = discover()?;
+            print(|out| check(out, &project, &cwd))
         }
         Command::Build => {
+            let (cwd, project) = discover()?;
             let assets = assets::build(&project)?;
             let program = app::build(&project)?;
             let dist = project.root.join("dist");
@@ -80,15 +147,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 )
             })?;
             let shown = dist.strip_prefix(&cwd).unwrap_or(&dist);
-            println!(
-                "Prerendered {} pages and {} assets into {}",
-                summary.pages,
-                summary.files,
-                shown.display()
-            );
-            Ok(ExitCode::SUCCESS)
+            print(|out| {
+                writeln!(
+                    out,
+                    "Prerendered {} pages and {} assets into {}",
+                    summary.pages,
+                    summary.files,
+                    shown.display()
+                )
+            })
         }
         Command::Serve { addr } => {
+            let (_, project) = discover()?;
             let addr = addr.or(project.config.serve.addr).unwrap_or(DEFAULT_ADDR);
             let assets = assets::build(&project)?;
             let program = app::build(&project)?;
@@ -97,18 +167,19 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
-fn check(project: &Project, cwd: &Path) {
+/// What the configuration resolves to, for a person to read.
+fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result<()> {
     let file = project.file.strip_prefix(cwd).unwrap_or(&project.file);
-    println!("{} is valid", file.display());
+    writeln!(out, "{} is valid", file.display())?;
     match &project.launch {
         Launch::Cargo { package, bin } => match bin {
-            Some(bin) => println!("app: cargo package {package}, binary {bin}"),
-            None => println!("app: cargo package {package}"),
+            Some(bin) => writeln!(out, "app: cargo package {package}, binary {bin}")?,
+            None => writeln!(out, "app: cargo package {package}")?,
         },
-        Launch::Command { command, .. } => println!("app: {command}"),
+        Launch::Command { command, .. } => writeln!(out, "app: {command}")?,
     }
     if !project.locales.is_empty() {
-        println!("locales:");
+        writeln!(out, "locales:")?;
         let width = project
             .locales
             .iter()
@@ -126,16 +197,54 @@ fn check(project: &Project, cwd: &Path) {
             } else {
                 &locale.prefix
             };
-            println!(
+            writeln!(
+                out,
                 "  {:width$}  {}  {}{place}  at {prefix}",
                 locale.code, locale.direction, locale.name
-            );
+            )?;
         }
     }
     if !project.entries.is_empty() {
-        println!("entries: {}", project.entries.join(" "));
+        writeln!(out, "entries: {}", project.entries.join(" "))?;
     }
     for step in &project.config.steps {
-        println!("step: {}", step.name);
+        writeln!(out, "step: {}", step.name)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn completions_name_every_subcommand() {
+        let mut script = Vec::new();
+        clap_complete::generate(
+            clap_complete::Shell::Zsh,
+            &mut Cli::command(),
+            "sdo",
+            &mut script,
+        );
+        let script = String::from_utf8(script).expect("a completion script is text");
+        for name in ["check", "build", "serve", "completions"] {
+            assert!(script.contains(name), "the zsh completions name {name}");
+        }
+    }
+
+    #[test]
+    fn dir_is_accepted_before_and_after_the_subcommand() {
+        for args in [
+            ["sdo", "-C", "site", "check"],
+            ["sdo", "check", "-C", "site"],
+        ] {
+            let cli = Cli::try_parse_from(args).expect("-C parses in either position");
+            assert_eq!(cli.dir.as_deref(), Some(Path::new("site")));
+        }
     }
 }

@@ -17,6 +17,7 @@ askama = "0.16"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 bytes = "1.12"
 clap = { version = "4.6.10", features = ["derive"] }
+clap_complete = "4.6.12"
 http = "1.5"
 http-body-util = "0.1.5"
 # Display names live in `icu_locale::names`, behind the `unstable` feature,
