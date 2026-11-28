@@ -10,24 +10,50 @@ mod app;
 mod assets;
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use clap::{Parser, Subcommand};
+use clap::builder::styling::{AnsiColor, Styles};
+use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
 use sando::config::{Launch, Project};
 
 /// Where `sdo serve` listens when neither `--addr` nor `[serve].addr` says.
 const DEFAULT_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 3000);
 
+/// Cargo's colours, so `sdo` reads like the tool it sits beside.
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default())
+    .error(AnsiColor::Red.on_default().bold())
+    .valid(AnsiColor::Cyan.on_default().bold())
+    .invalid(AnsiColor::Yellow.on_default().bold());
+
+const EXAMPLES: &str = "\
+Examples:
+  sdo check                      Validate Sando.toml and show what it resolves to
+  sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
+  sdo -C sites/blog serve        Run the site in another directory
+  sdo completions zsh > ~/.zfunc/_sdo
+
+Sando.toml is found by walking up from the current directory.";
+
 #[derive(Parser)]
 #[command(
     name = "sdo",
     version,
-    about = "Build, run and prerender a server-rendered site"
+    about = "Build, run and prerender a server-rendered site",
+    styles = STYLES,
+    after_help = EXAMPLES,
+    propagate_version = true
 )]
 struct Cli {
+    /// Run as if started in DIR.
+    #[arg(short = 'C', global = true, value_name = "DIR", value_hint = ValueHint::DirPath)]
+    dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -39,8 +65,18 @@ enum Command {
     /// Build the assets and the app in release mode, and run it.
     Serve {
         /// The address to listen on, over `[serve].addr` (default 127.0.0.1:3000).
-        #[arg(long)]
+        #[arg(long, value_name = "ADDR")]
         addr: Option<SocketAddr>,
+    },
+    /// Print a completion script for a shell to stdout.
+    #[command(after_help = "\
+Install, for example:
+  bash  sdo completions bash > ~/.local/share/bash-completion/completions/sdo
+  zsh   sdo completions zsh > ~/.zfunc/_sdo   (with ~/.zfunc on $fpath)
+  fish  sdo completions fish > ~/.config/fish/completions/sdo.fish")]
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
     },
 }
 
@@ -56,14 +92,28 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    let cwd = std::env::current_dir().context("reading the current directory")?;
-    let project = Project::discover(&cwd)?;
+    // Changing directory rather than threading a path through, so cargo, the
+    // steps and the app all start where `-C` says, as with `git -C`.
+    if let Some(dir) = &cli.dir {
+        std::env::set_current_dir(dir).with_context(|| format!("changing to {}", dir.display()))?;
+    }
+    let discover = || -> anyhow::Result<(PathBuf, Project)> {
+        let cwd = std::env::current_dir().context("reading the current directory")?;
+        let project = Project::discover(&cwd)?;
+        Ok((cwd, project))
+    };
     match cli.command {
+        Command::Completions { shell } => {
+            clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut std::io::stdout());
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Check => {
+            let (cwd, project) = discover()?;
             check(&project, &cwd);
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { addr } => {
+            let (_, project) = discover()?;
             let addr = addr.or(project.config.serve.addr).unwrap_or(DEFAULT_ADDR);
             let assets = assets::stage(&project)?;
             let program = app::build(&project)?;
@@ -112,5 +162,41 @@ fn check(project: &Project, cwd: &Path) {
     }
     for step in &project.config.steps {
         println!("step: {}", step.name);
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn the_command_line_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn completions_name_every_subcommand() {
+        let mut script = Vec::new();
+        clap_complete::generate(
+            clap_complete::Shell::Zsh,
+            &mut Cli::command(),
+            "sdo",
+            &mut script,
+        );
+        let script = String::from_utf8(script).expect("a completion script is text");
+        for name in ["check", "serve", "completions"] {
+            assert!(script.contains(name), "the zsh completions name {name}");
+        }
+    }
+
+    #[test]
+    fn dir_is_accepted_before_and_after_the_subcommand() {
+        for args in [
+            ["sdo", "-C", "site", "check"],
+            ["sdo", "check", "-C", "site"],
+        ] {
+            let cli = Cli::try_parse_from(args).expect("-C parses in either position");
+            assert_eq!(cli.dir.as_deref(), Some(Path::new("site")));
+        }
     }
 }

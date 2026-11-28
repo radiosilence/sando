@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 nix.workspace = true
 sando = { workspace = true, features = ["config"] }
 serde = { workspace = true }
