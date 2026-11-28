@@ -136,7 +136,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Releasing
 
-`just release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised), publishes `sando` and then `sando-cli` to crates.io, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. The workspace sits at `0.0.0` until the first release, `just release minor`, makes it `0.1.0`.
+`just release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised when the repository has the Apple signing secrets, otherwise unsigned), publishes `sando` and then `sando-cli` to crates.io when the repository has a crates.io token, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. The workspace sits at `0.0.0` until the first release, `just release minor`, makes it `0.1.0`.
 
 ## Licence
 

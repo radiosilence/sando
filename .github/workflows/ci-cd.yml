@@ -339,9 +339,11 @@ jobs:
   # merges rather than half way through publishing) and the schedule (these
   # runners' only cache, which would otherwise always have expired by the next
   # release) take these runners. A release signs and notarises the macOS
-  # binary, so it runs from a browser download without clearing quarantine;
-  # the notarise action fails when its secrets are missing rather than letting
-  # an unsigned binary ship. Started by `changes` rather than after `Checks`:
+  # binary when the repository has the Apple signing secrets, so it runs from
+  # a browser download without clearing quarantine. Until they are set it ships
+  # unsigned with a warning: mise, cargo-binstall and curl set no quarantine
+  # attribute, so only a browser download needs `xattr -d com.apple.quarantine`.
+  # Started by `changes` rather than after `Checks`:
   # these are the longest jobs, and publish nothing.
   build:
     name: Build (${{ matrix.target }})
@@ -363,6 +365,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       SHIP: ${{ github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' }}
+      SIGN: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
     defaults:
       run:
         shell: bash
@@ -381,8 +384,11 @@ jobs:
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - run: cargo build --release --locked -p sando-cli --target "$TARGET"
+      - name: Note an unsigned macOS binary
+        if: env.SHIP == 'true' && env.SIGN != 'true' && contains(matrix.target, 'apple-darwin')
+        run: echo "::warning::the Apple signing secrets are not set; sdo for $TARGET ships unsigned and not notarised"
       - name: Sign and notarise
-        if: env.SHIP == 'true' && contains(matrix.target, 'apple-darwin')
+        if: env.SHIP == 'true' && env.SIGN == 'true' && contains(matrix.target, 'apple-darwin')
         uses: radiosilence/blit-workflows/macos-notarise@c8a650dfa5a0fbe012c61eab28f615c1983aee18
         with:
           binaries: |
@@ -448,20 +454,27 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.checks.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' }}
     env:
       VERSION: ${{ needs.changes.outputs.version }}
+      PUBLISH: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    outputs:
+      published: ${{ env.PUBLISH }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # v1
+      # Until the repository has a crates.io token, a release is the GitHub
+      # release alone. A run after the GitHub release exists releases nothing,
+      # so crates skipped here are published by the next version's release.
+      - if: env.PUBLISH != 'true'
+        run: echo "::warning::CARGO_REGISTRY_TOKEN is not set; sando and sando-cli $VERSION are not published to crates.io"
+      - if: env.PUBLISH == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: env.PUBLISH == 'true'
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # v1
         with:
           toolchain: stable
       # The token is on this step alone. Only a 404 from the index means a
       # crate has never been published; any other failure stops the job.
-      - env:
+      - if: env.PUBLISH == 'true'
+        env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
-          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
-            echo "::error::CARGO_REGISTRY_TOKEN is not set; the crates cannot be published"
-            exit 1
-          fi
           for crate in sando sando-cli; do
             status=$(curl -s -o index.json -w '%{http_code}' "https://index.crates.io/sa/nd/$crate")
             case "$status" in
@@ -526,13 +539,17 @@ jobs:
         with:
           subject-path: artifacts/sdo-*
       - name: Release notes
+        env:
+          PUBLISHED: ${{ needs.crates.outputs.published }}
         run: |
           awk -v h="## $VERSION" '$0==h{f=1;next} f&&/^## /{exit} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           if [ "$(grep -c . "$RUNNER_TEMP/notes.md")" -eq 0 ]; then
             echo "::error::CHANGELOG.md has no section for $VERSION"
             exit 1
           fi
-          printf '\nhttps://crates.io/crates/sando/%s\nhttps://crates.io/crates/sando-cli/%s\n' "$VERSION" "$VERSION" >> "$RUNNER_TEMP/notes.md"
+          if [ "$PUBLISHED" = true ]; then
+            printf '\nhttps://crates.io/crates/sando/%s\nhttps://crates.io/crates/sando-cli/%s\n' "$VERSION" "$VERSION" >> "$RUNNER_TEMP/notes.md"
+          fi
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           token: ${{ secrets.RELEASE_TOKEN }}
