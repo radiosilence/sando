@@ -1,6 +1,6 @@
 # sando
 
-A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, builds the app, runs it and (later) reloads and crawls it. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
+A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, crawls it into `dist/` and (later) reloads it. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
 
 The project follows the kōan standard (radiosilence/koan, `STANDARD.md`).
 
@@ -39,6 +39,9 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **The app runs in its own process group under `sdo`,** so a terminal's Ctrl-C reaches `sdo` alone and the app receives each signal once.
 - **A SIGKILLed `sdo` leaves the app running.** Ending the app with its parent needs `PR_SET_PDEATHSIG` from an unsafe `pre_exec`, which the workspace's `unsafe_code = "forbid"` rules out, and exists only on Linux.
 - **A version releases only with its `CHANGELOG.md` section**, so `0.0.0` never does.
+- **An asset's published name is blit's scheme**: `name.<first 4 bytes of SHA-256, hex>.ext`, taken after its own references are rewritten. blit's `dist/` stays byte-identical across its switch to sando because of it.
+- **Steps write to the staging directory, the app reads the published one**, so a step run again never sees published files.
+- **The crawl writes only what answered 200**, follows no redirect, and clears `dist/` first.
 - **`sdo` is Unix-only**, for its signal handling; no Windows build is released.
 
 ## Where things live
@@ -46,6 +49,8 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - `crates/sando/src/config/`: discovery, the schema, validation (`mod.rs`), placeholders and entries (`pattern.rs`), locales, catalogues and CLDR names (`i18n.rs`), tests (`tests.rs`).
 - `crates/sando/src/build.rs`: `configure()` and the generated source.
 - `crates/sando/src/listener.rs`: `listener()`.
-- `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging and steps), `app.rs` (cargo build, launch, readiness, signals).
-- `crates/sando-cli/tests/serve.rs`: `sdo serve` on the example, end to end. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
+- `crates/sando/src/assets.rs`: `Assets` and its service; `manifest.rs`: the manifest's name and shape.
+- `crates/sando/src/pipeline/`: hashing and publishing (`mod.rs`), finding references in CSS and JSON (`rewrite.rs`), tests (`tests.rs`).
+- `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging, steps, publishing), `app.rs` (cargo build, launch, readiness, signals), `crawl.rs` (`sdo build`'s crawl).
+- `crates/sando-cli/tests/serve.rs` and `build.rs`: `sdo serve` and `sdo build`, end to end; `build.rs` also crawls sites served by Python's static file server. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
 - `examples/minimal/`: the example site.

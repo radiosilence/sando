@@ -1,0 +1,458 @@
+//! `sdo build`'s crawl: the running app fetched over HTTP from `/` and every
+//! `[prerender].entries` path, following links, with each response written
+//! to `dist/`.
+//!
+//! Links are followed from HTML (`href`, `src`, `srcset`, `poster` and a
+//! meta's `content`, which carries Open Graph URLs), stylesheets (`url()`
+//! and `@import`) and JSON such as a web manifest (strings that are paths,
+//! and relative `src` and `start_url` values). Only the app's own paths are
+//! followed: a root path, a relative one, or an absolute URL on
+//! `[site].origin`, which counts as its path.
+//!
+//! `/cv` and `/cv/` are one page written to one file, so a path is keyed
+//! without its trailing slash and fetched as first found. An HTML response is
+//! a page, written as `<path>/index.html`; anything else is written at its
+//! path. Redirects are not followed: a static host would answer the path
+//! with a page, not a redirect, so any status but 200 fails the build, after
+//! the crawl has found every such path.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context as _, bail};
+use sando::pipeline::{css_references, json_references};
+
+/// Generous for one page, since a slow page is the app's to fix, not a
+/// reason to fail its build; short of hanging the build on one that never
+/// answers.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub struct Summary {
+    pub pages: usize,
+    pub files: usize,
+}
+
+/// What a response is, by its `Content-Type`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Page,
+    Css,
+    Json,
+    Other,
+}
+
+impl Kind {
+    fn of(content_type: &str) -> Self {
+        let essence = content_type
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if essence == "text/html" {
+            Self::Page
+        } else if essence == "text/css" {
+            Self::Css
+        } else if essence.contains("json") {
+            Self::Json
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Crawls the app at `addr` into `dist`, which is cleared first.
+pub fn crawl(
+    addr: SocketAddr,
+    entries: &[String],
+    origin: Option<&str>,
+    dist: &Path,
+) -> anyhow::Result<Summary> {
+    if dist.exists() {
+        std::fs::remove_dir_all(dist).with_context(|| format!("clearing {}", dist.display()))?;
+    }
+    std::fs::create_dir_all(dist).with_context(|| format!("creating {}", dist.display()))?;
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        .user_agent(concat!("sdo/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+
+    let mut queue = VecDeque::new();
+    // Each path's key to what first linked it, for the failure's message.
+    let mut found_in = BTreeMap::new();
+    let starts = std::iter::once(("/", "the crawl's start"))
+        .chain(entries.iter().map(|e| (e.as_str(), "[prerender].entries")));
+    for (path, from) in starts {
+        if found_in.insert(key(path), from.to_owned()).is_none() {
+            queue.push_back(path.to_owned());
+        }
+    }
+
+    let mut written = BTreeSet::new();
+    let mut pages = 0;
+    let mut broken = Vec::new();
+    while let Some(path) = queue.pop_front() {
+        let url = format!("http://{addr}{path}");
+        let mut response = agent
+            .get(&url)
+            .call()
+            .with_context(|| format!("fetching {path}"))?;
+        let status = response.status();
+        if status != ureq::http::StatusCode::OK {
+            broken.push(format!(
+                "{path} ({status}), linked from {}",
+                found_in[&key(&path)]
+            ));
+            continue;
+        }
+        let kind = Kind::of(
+            response
+                .headers()
+                .get(ureq::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+        );
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .read_to_vec()
+            .with_context(|| format!("reading {path}"))?;
+
+        let text = std::str::from_utf8(&body).unwrap_or_default();
+        for link in links(kind, text) {
+            if let Some(target) = internal(&link, &path, origin)
+                && !found_in.contains_key(&key(&target))
+            {
+                found_in.insert(key(&target), path.clone());
+                queue.push_back(target);
+            }
+        }
+
+        let file = file_for(dist, &key(&path), kind)?;
+        if !written.insert(file.clone()) {
+            bail!(
+                "{path} would overwrite {}, written for another path",
+                file.display()
+            );
+        }
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating {}", parent.display()))?;
+        }
+        std::fs::write(&file, &body).with_context(|| format!("writing {}", file.display()))?;
+        if kind == Kind::Page {
+            pages += 1;
+        }
+    }
+
+    if !broken.is_empty() {
+        bail!("paths that did not answer 200:\n  {}", broken.join("\n  "));
+    }
+    Ok(Summary {
+        pages,
+        files: written.len() - pages,
+    })
+}
+
+/// The links in a response of `kind`, as written.
+fn links(kind: Kind, text: &str) -> Vec<String> {
+    match kind {
+        Kind::Page => html_links(text),
+        Kind::Css => css_references(text)
+            .into_iter()
+            .map(|r| text[r].to_owned())
+            .collect(),
+        Kind::Json => json_links(text),
+        Kind::Other => Vec::new(),
+    }
+}
+
+/// HTML attributes that hold a URL, or (`srcset`) a list of them.
+const ATTRIBUTES: &[&str] = &["href", "src", "srcset", "poster", "content"];
+
+/// The values of [`ATTRIBUTES`], quoted or not, with the character
+/// references a URL can hold decoded. An attribute counts only after
+/// whitespace, so `data-src` is not read as `src`.
+fn html_links(html: &str) -> Vec<String> {
+    let bytes = html.as_bytes();
+    let mut out = Vec::new();
+    for name in ATTRIBUTES {
+        let mut from = 0;
+        while let Some(found) = find_ignoring_case(html, name, from) {
+            from = found + name.len();
+            if found == 0 || !bytes[found - 1].is_ascii_whitespace() {
+                continue;
+            }
+            let Some(value) = attribute_value(html, from) else {
+                continue;
+            };
+            let value = decode_references(value);
+            if *name == "srcset" {
+                out.extend(
+                    value
+                        .split(',')
+                        .filter_map(|c| c.split_ascii_whitespace().next())
+                        .map(str::to_owned),
+                );
+            } else {
+                out.push(value);
+            }
+        }
+    }
+    out
+}
+
+fn find_ignoring_case(haystack: &str, needle: &str, from: usize) -> Option<usize> {
+    let bytes = haystack.as_bytes();
+    let needle = needle.as_bytes();
+    (from..=bytes.len().checked_sub(needle.len())?)
+        .find(|&i| bytes[i..i + needle.len()].eq_ignore_ascii_case(needle))
+}
+
+/// The value of the attribute whose name ends at `at`: `= "…"`, `= '…'` or
+/// unquoted. `None` when no `=` follows, as for a bare word in text.
+fn attribute_value(html: &str, at: usize) -> Option<&str> {
+    let rest = html[at..].trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    match rest.chars().next()? {
+        quote @ ('"' | '\'') => {
+            let inner = &rest[1..];
+            inner.find(quote).map(|end| &inner[..end])
+        }
+        _ => {
+            let end = rest
+                .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                .unwrap_or(rest.len());
+            Some(&rest[..end])
+        }
+    }
+}
+
+/// `&amp;` and the other references that turn up in a URL attribute.
+fn decode_references(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_owned();
+    }
+    value
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// Strings in a JSON document that are links: any that starts with `/` or
+/// `http`, and a `src` or `start_url` value, which a web manifest may write
+/// relative to itself. Other strings are words (`standalone`), not paths.
+fn json_links(json: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut key = None;
+    for range in json_references(json) {
+        let value = &json[range.clone()];
+        let after = json.get(range.end + 1..).unwrap_or_default().trim_start();
+        if after.starts_with(':') {
+            key = Some(value);
+            continue;
+        }
+        let before = json
+            .get(..range.start.saturating_sub(1))
+            .unwrap_or_default();
+        let keyed = before.trim_end().ends_with(':');
+        let relative = keyed && matches!(key, Some("src" | "start_url"));
+        if value.starts_with('/') || value.starts_with("http") || relative {
+            out.push(value.to_owned());
+        }
+    }
+    out
+}
+
+/// The app's own path a link written in the response at `base` names, or
+/// `None` for a link elsewhere: another host, another scheme, a fragment.
+fn internal(link: &str, base: &str, origin: Option<&str>) -> Option<String> {
+    let link = link.trim();
+    let link = match origin.and_then(|o| link.strip_prefix(o)) {
+        Some("") => "/",
+        Some(rest) if rest.starts_with(['/', '?', '#']) => rest,
+        Some(_) => return None,
+        None => link,
+    };
+    if link.starts_with("//") || link.starts_with('#') || has_scheme(link) {
+        return None;
+    }
+    let path = link.split(['?', '#']).next().unwrap_or(link);
+    if path.is_empty() {
+        return None;
+    }
+    let joined = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        let dir = base.rsplit_once('/').map_or("", |(dir, _)| dir);
+        format!("{dir}/{path}")
+    };
+    normalise(&joined)
+}
+
+fn has_scheme(link: &str) -> bool {
+    let Some(colon) = link.find(':') else {
+        return false;
+    };
+    let scheme = &link[..colon];
+    scheme
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// `/a/./b/../c/` as `/a/c/`, keeping a trailing slash, or `None` when `..`
+/// climbs above the root.
+fn normalise(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.split('/').skip(1) {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    let trailing = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
+    let mut out: String = parts
+        .iter()
+        .filter(|p| !p.is_empty())
+        .flat_map(|p| ["/", p])
+        .collect();
+    if out.is_empty() || trailing {
+        out.push('/');
+    }
+    Some(out)
+}
+
+/// A path without its trailing slash, the root aside: one key for `/cv` and
+/// `/cv/`.
+fn key(path: &str) -> String {
+    match path.trim_end_matches('/') {
+        "" => "/".to_owned(),
+        trimmed => trimmed.to_owned(),
+    }
+}
+
+/// Where the response at `key` is written: a page as `index.html` in its
+/// directory, anything else at its path, each segment percent-decoded as a
+/// static host decodes the request.
+fn file_for(dist: &Path, key: &str, kind: Kind) -> anyhow::Result<PathBuf> {
+    let mut file = dist.to_owned();
+    for segment in key.split('/').filter(|s| !s.is_empty()) {
+        let segment = percent_encoding::percent_decode_str(segment)
+            .decode_utf8()
+            .with_context(|| format!("{key} is not UTF-8 once decoded"))?;
+        if matches!(segment.as_ref(), "." | "..") || segment.contains(['/', '\0']) {
+            bail!("{key} cannot be written as a file");
+        }
+        file.push(segment.as_ref());
+    }
+    match kind {
+        Kind::Page => Ok(file.join("index.html")),
+        _ if key == "/" => {
+            bail!("/ answered with something other than HTML, which dist/ cannot hold")
+        }
+        _ => Ok(file),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_links_are_read_from_url_attributes_quoted_or_not() {
+        let html = r#"<a href="/a">x</a><img src='/b.png' srcset="/c.png 1x, /d.png 2x" data-src="/no">
+<link rel=stylesheet href=/e.css><meta property="og:image" content="https://example.com/f.png">
+<a HREF="/g?x=1&amp;y=2">href=/not-an-attribute</a> src is a word"#;
+        assert_eq!(
+            html_links(html),
+            [
+                "/a",
+                "/e.css",
+                "/g?x=1&y=2",
+                "/b.png",
+                "/c.png",
+                "/d.png",
+                "https://example.com/f.png"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_manifest_links_its_paths_and_relative_sources_but_not_its_words() {
+        let json = r#"{"start_url": "/", "display": "standalone", "icons": [{"src": "icon.png", "type": "image/png"}, {"src": "/big.png"}]}"#;
+        assert_eq!(json_links(json), ["/", "icon.png", "/big.png"]);
+    }
+
+    #[test]
+    fn internal_paths_include_the_origins_and_resolve_relative_links() {
+        let origin = Some("https://example.com");
+        let path = |link: &str, base: &str| internal(link, base, origin);
+        assert_eq!(path("/a?x#y", "/").as_deref(), Some("/a"));
+        assert_eq!(path("https://example.com", "/x").as_deref(), Some("/"));
+        assert_eq!(
+            path("https://example.com/de-DE/", "/").as_deref(),
+            Some("/de-DE/")
+        );
+        assert_eq!(path("b.png", "/de-DE/").as_deref(), Some("/de-DE/b.png"));
+        assert_eq!(path("b.png", "/de-DE").as_deref(), Some("/b.png"));
+        assert_eq!(path("../b.png", "/css/site.css").as_deref(), Some("/b.png"));
+        assert_eq!(path("./", "/de-DE/cv").as_deref(), Some("/de-DE/"));
+        for outside in [
+            "https://example.com.evil/",
+            "https://other.example/",
+            "//cdn.example/x.js",
+            "mailto:me@example.com",
+            "#top",
+            "",
+            "../../above",
+        ] {
+            assert_eq!(path(outside, "/a/b"), None, "{outside:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_is_written_as_its_directory_index_and_a_file_at_its_path() {
+        let dist = Path::new("/dist");
+        let at = |key: &str, kind| file_for(dist, key, kind).expect("a file");
+        assert_eq!(at("/", Kind::Page), Path::new("/dist/index.html"));
+        assert_eq!(
+            at("/de-DE", Kind::Page),
+            Path::new("/dist/de-DE/index.html")
+        );
+        assert_eq!(
+            at("/robots.txt", Kind::Other),
+            Path::new("/dist/robots.txt")
+        );
+        assert_eq!(
+            at("/caf%C3%A9.txt", Kind::Other),
+            Path::new("/dist/café.txt")
+        );
+        assert!(file_for(dist, "/", Kind::Other).is_err());
+        assert!(file_for(dist, "/a%2F..%2Fb", Kind::Other).is_err());
+    }
+
+    #[test]
+    fn a_response_is_classified_by_its_media_type() {
+        assert!(Kind::of("text/html; charset=utf-8") == Kind::Page);
+        assert!(Kind::of("TEXT/CSS") == Kind::Css);
+        assert!(Kind::of("application/manifest+json") == Kind::Json);
+        assert!(Kind::of("image/png") == Kind::Other);
+    }
+}
