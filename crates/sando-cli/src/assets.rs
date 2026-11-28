@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, bail};
-use sando::config::Project;
+use sando::config::{Project, substitute};
 
 pub fn stage(project: &Project) -> anyhow::Result<PathBuf> {
     let staging = project.root.join("target/sando/assets");
@@ -34,7 +34,7 @@ pub fn stage(project: &Project) -> anyhow::Result<PathBuf> {
         let Some(command) = &step.build else {
             continue;
         };
-        let command = command.replace("{assets}", &placeholder);
+        let command = substitute(command, "assets", &placeholder);
         eprintln!("sdo: step {}: {command}", step.name);
         let status = Command::new("sh")
             .arg("-c")

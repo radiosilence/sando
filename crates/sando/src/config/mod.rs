@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use crate::{Direction, Fuzzy};
 
 pub use i18n::ResolvedLocale;
+pub use pattern::substitute;
 
 /// The name documentation uses, capitalised like `Cargo.toml`.
 pub const FILE: &str = "Sando.toml";
