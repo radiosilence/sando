@@ -1,0 +1,41 @@
+[package]
+name = "sando"
+description = "The library half of sando: typed configuration from Sando.toml, and the socket sdo hands an app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["askama", "axum", "static-site", "i18n", "dev-server"]
+categories = ["web-programming", "development-tools::build-utils"]
+
+[features]
+default = ["listener"]
+# `sando::listener()`, for the app at run time.
+listener = ["dep:tokio", "dep:listenfd"]
+# Parsing and validating Sando.toml, and deriving locale names from CLDR,
+# for sdo and build scripts.
+config = ["dep:serde", "dep:toml", "dep:serde_path_to_error", "dep:icu_locale", "dep:writeable"]
+# `sando::build::configure()`, for an app's build script: config, plus the
+# generated constants.
+build = ["config"]
+
+[dependencies]
+icu_locale = { workspace = true, optional = true }
+listenfd = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_path_to_error = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio = { workspace = true, optional = true, features = ["net"] }
+toml = { workspace = true, optional = true }
+writeable = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

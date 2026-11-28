@@ -1,0 +1,35 @@
+[package]
+name = "sando-cli"
+description = "sdo: build, run and prerender a server-rendered site"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["askama", "axum", "static-site", "prerender", "dev-server"]
+categories = ["command-line-utilities", "web-programming", "development-tools::build-utils"]
+
+[[bin]]
+# `sd` is a popular sed replacement, and the `sdo` crate is an unrelated
+# library, so the binary ships from this package under this name.
+name = "sdo"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+nix.workspace = true
+sando = { workspace = true, features = ["config"] }
+serde = { workspace = true }
+serde_json.workspace = true
+signal-hook.workspace = true
+
+# `cargo binstall sando-cli` takes the release's archive rather than building.
+# The asset names are a contract with mise's `github:` backend too.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/sdo-{ target }.tar.gz"
+bin-dir = "sdo"
+pkg-fmt = "tgz"
+
+[lints]
+workspace = true
