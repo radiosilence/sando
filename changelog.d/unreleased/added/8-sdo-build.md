@@ -1,0 +1,1 @@
+- **`sdo build`, hashed assets and `sando::Assets`.** Assets are published under content-hashed names with the references between them rewritten, the app finds them through `sando::Assets`, and `sdo build` crawls the running app into `dist/`.

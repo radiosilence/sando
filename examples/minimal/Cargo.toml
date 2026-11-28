@@ -10,9 +10,8 @@ publish = false
 anyhow.workspace = true
 askama.workspace = true
 axum.workspace = true
-sando = { workspace = true, features = ["listener"] }
+sando = { workspace = true, features = ["listener", "assets"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
-tower-http = { workspace = true, features = ["fs"] }
 
 [build-dependencies]
 sando = { workspace = true, features = ["build"] }

@@ -1,10 +1,14 @@
-//! The asset staging directory: `[assets].dir` copied in, then each step's
-//! `build` command run with `{assets}` naming it, as a single-quoted shell
-//! word so a path with spaces or quotes stays one argument, and with
-//! `SANDO_ASSETS` set to it.
+//! The asset pipeline: `[assets].dir` copied into a staging directory, each
+//! step's `build` command run with `{assets}` naming it, as a single-quoted
+//! shell word so a path with spaces or quotes stays one argument, and with
+//! `SANDO_ASSETS` set to it; then everything staged hashed and published,
+//! with its manifest, into the directory the app is given as `SANDO_ASSETS`.
 //!
-//! It lives under `target/sando/` beside the configuration, which Rust
-//! projects already ignore, and is rebuilt from nothing each time so a file
+//! Steps write sources and the app reads published names, so the two are
+//! separate directories, and a step that runs again (as Tailwind's watch
+//! mode will under `sdo dev`) never finds a published file among its inputs.
+//! Both live under `target/sando/` beside the configuration, which Rust
+//! projects already ignore, and are rebuilt from nothing each time so a file
 //! deleted from the source cannot linger.
 
 use std::path::{Path, PathBuf};
@@ -12,8 +16,27 @@ use std::process::Command;
 
 use anyhow::{Context as _, bail};
 use sando::config::{Project, substitute};
+use sando::pipeline::{Options, publish};
 
-pub fn stage(project: &Project) -> anyhow::Result<PathBuf> {
+/// Stages and publishes the assets, returning the published directory.
+pub fn build(project: &Project) -> anyhow::Result<PathBuf> {
+    let staging = stage(project)?;
+    let published = project.root.join("target/sando/public");
+    let fixed = project
+        .config
+        .assets
+        .as_ref()
+        .map_or(&[][..], |a| a.fixed.as_slice());
+    let options = Options {
+        fixed,
+        origin: project.config.site.origin.as_deref(),
+    };
+    let names = publish(&staging, &published, options)?;
+    eprintln!("sdo: published {} assets", names.len());
+    Ok(published)
+}
+
+fn stage(project: &Project) -> anyhow::Result<PathBuf> {
     let staging = project.root.join("target/sando/assets");
     if staging.exists() {
         std::fs::remove_dir_all(&staging)

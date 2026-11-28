@@ -5,7 +5,8 @@ The library half of [sando](https://github.com/radiosilence/sando), a toolchain 
 - `sando::build::configure()` (feature `build`), in `build.rs`, reads `Sando.toml`, checks the catalogues against the locales, derives each locale's names and direction from CLDR, and writes the values as constants.
 - `sando::include_config!()` brings those constants into the app: `ORIGIN`, `SOURCE`, `LOCALES`, `FUZZY` and `ENTRIES`, each present only when `Sando.toml` sets it.
 - `sando::listener()` (feature `listener`, on by default) binds `SANDO_ADDR`, or takes a socket passed in `LISTEN_FDS`.
-- `sando::config` (feature `config`) is the parser `sdo` uses.
+- `sando::Assets` (feature `assets`) reads the manifest `sdo` publishes the assets with: `href("style.css")` gives a template the hashed URL, and `service()` serves the published directory with year-long caching for hashed names and an hour for fixed ones.
+- `sando::config` (feature `config`) is the parser `sdo` uses, and `sando::pipeline` (feature `pipeline`) its hashing and reference rewriting.
 
 See the repository's README for `Sando.toml` and an example.
 
