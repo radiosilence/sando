@@ -146,9 +146,11 @@ fn language_name(prefs: DisplayNamesPreferences, locale: &Locale) -> Option<Stri
 /// listed locale, so the list cannot drift from the files.
 ///
 /// The pattern's `{locale}` sits in one path component (`locales/{locale}/…`
-/// or `po/{locale}.po`); the directory above it is listed, and every entry
-/// whose name fits that component must be a listed code. Hidden files, such
-/// as `.DS_Store`, are not catalogues.
+/// or `po/{locale}.po`); the directory above it is listed, and an entry whose
+/// name fits that component is a catalogue when the pattern, completed with
+/// the code the name gives, is an existing file. That code must be listed.
+/// Anything else in the directory, such as `messages.pot`, a README or
+/// `.DS_Store`, is not a catalogue.
 fn check_catalogues(
     pattern: &str,
     locales: &[String],
@@ -180,10 +182,8 @@ fn check_catalogues(
         }
     }
 
-    let (dir, name_start) = match before.rsplit_once('/') {
-        Some((dir, start)) => (root.join(dir), start),
-        None => (root.to_owned(), before),
-    };
+    let (dir, name_start) = listing(before);
+    let dir = root.join(dir);
     let name_end = after.split('/').next().unwrap_or_default();
     let listing = std::fs::read_dir(&dir).map_err(|source| Error::Read {
         path: dir.clone(),
@@ -203,7 +203,10 @@ fn check_catalogues(
         else {
             continue;
         };
-        if !code.is_empty() && !locales.iter().any(|l| l == code) {
+        if code.is_empty() || locales.iter().any(|l| l == code) {
+            continue;
+        }
+        if root.join(pattern.replace("{locale}", code)).is_file() {
             unlisted.push(entry.path());
         }
     }
@@ -215,4 +218,28 @@ fn check_catalogues(
             path.display()
         ))),
     }
+}
+
+/// The directory a catalogue pattern's locales are listed from, relative to
+/// the root (empty for the root itself), and the start of the component that
+/// holds `{locale}`. `before` is the pattern up to `{locale}`.
+fn listing(before: &str) -> (&str, &str) {
+    before.rsplit_once('/').unwrap_or(("", before))
+}
+
+/// What a build script reruns on: each locale's catalogue, and the
+/// directory the catalogues are listed from, so adding or removing one
+/// reruns the check. The project root is never watched whole, since it holds
+/// `target/`, which every build changes.
+pub(super) fn watched(pattern: &str, locales: &[String], root: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = locales
+        .iter()
+        .map(|code| root.join(pattern.replace("{locale}", code)))
+        .collect();
+    let before = pattern.split_once("{locale}").map_or(pattern, |(b, _)| b);
+    let (dir, _) = listing(before);
+    if !dir.is_empty() {
+        paths.push(root.join(dir));
+    }
+    paths
 }

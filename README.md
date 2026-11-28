@@ -17,7 +17,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of built assets. |
 
-`sdo` waits for `[app].ready` to answer 200 before reporting the app as served, and passes SIGINT and SIGTERM on to it.
+`sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
 ## Commands
 
@@ -51,7 +51,7 @@ source = "en-GB"
 prefix = "except-source"         # the source at /, the others at /{locale}/; or "all"
 catalogues = "locales/{locale}/messages.po"
 fuzzy = "skip"                   # or "serve"
-locales = ["en-GB", "de-DE", "ar-EG"]
+locales = ["en-GB", "de-DE", "ar-EG", "dv-MV"]
 
 [i18n.overrides."dv-MV"]         # for a locale CLDR's compiled data has no names for
 name = "Divehi"
@@ -60,7 +60,7 @@ place = "Maldives"
 [prerender]
 entries = ["/{locale}/", "/robots.txt"]
 
-[[steps]]                        # `{assets}` is the staging directory
+[[steps]]                        # `{assets}` and $SANDO_ASSETS are the staging directory
 name = "tailwind"
 build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify"
 
@@ -68,9 +68,9 @@ build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify
 source = "content/cv.typ"
 ```
 
-- **Placeholders** are `{name}` with a lowercase name, and name something the configuration defines: `{locale}` in entries and catalogues, `{assets}` in steps. Other braces, such as a shell's `${HOME}` or `{}`, are left alone.
+- **Placeholders** are `{locale}`, in entries and catalogues, and `{assets}`, in steps, where it becomes the staging directory as one single-quoted shell word; steps also get it as `$SANDO_ASSETS`. Braces after `$`, as in a shell's `${out}`, are never placeholders, and other braces, such as `{}` or an awk program's `{print}`, are left alone. Two cases fail as likely mistakes: `{assets}` or `{locale}` where the key does not take it, and a name within two edits of one, such as `{asset}`.
 - **Locale codes** must be canonical BCP 47 (`en-GB`, not `en_GB` or `en-gb`), since each is a URL segment and a file name.
-- **Catalogues** are checked against the locale list in both directions: a listed locale with no catalogue fails, and so does a catalogue whose locale is not listed.
+- **Catalogues** are checked against the locale list in both directions: a listed locale with no catalogue fails, and so does a catalogue whose locale is not listed. An entry beside the catalogues counts as one only when the pattern completed with its name is a file, so `messages.pot` or a README is not mistaken for a locale.
 - **Names and direction** come from CLDR through ICU4X: the language's name in itself, the region's name in the same language, and the script's direction. A locale whose name the compiled data lacks fails with the override it needs.
 
 ## The library
@@ -136,7 +136,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Releasing
 
-`just release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised when the repository has the Apple signing secrets, otherwise unsigned), publishes `sando` and then `sando-cli` to crates.io when the repository has a crates.io token, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. The workspace sits at `0.0.0` until the first release, `just release minor`, makes it `0.1.0`.
+`just release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised when the repository has the Apple signing secrets, otherwise unsigned), publishes `sando` and then `sando-cli` to crates.io when the repository has a crates.io token, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. A version releases only once `CHANGELOG.md` has its `## <version>` section, which the release pull request writes: a push to main that changes the version without one fails, and a manual run without one releases nothing. The workspace sits at `0.0.0` until the first release, `just release minor`, makes it `0.1.0`.
 
 ## Licence
 

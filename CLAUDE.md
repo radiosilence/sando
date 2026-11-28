@@ -6,7 +6,7 @@ The project follows the kōan standard (radiosilence/koan, `STANDARD.md`).
 
 ## The contract
 
-The app is any HTTP server. `sdo` sets `SANDO_ADDR` (or passes `LISTEN_FDS`) and `SANDO_ASSETS`, waits for `[app].ready` to answer 200, and passes SIGINT and SIGTERM on. Nothing else is asked of the app, so nothing in `sdo` may assume the app is Rust.
+The app is any HTTP server. `sdo` sets `SANDO_ADDR` (or passes `LISTEN_FDS`) and `SANDO_ASSETS`, waits for `[app].ready` to answer 200, and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on. Nothing else is asked of the app, so nothing in `sdo` may assume the app is Rust.
 
 ## Git
 
@@ -14,7 +14,7 @@ Work in pull requests, squash-merged. Commits are signed. Merge `main` into a br
 
 ## Changelog
 
-Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is generated (`just changelog`), never edited. `scripts/changelog.py` and `scripts/test_changelog.py` are koan's, byte for byte.
+Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is written only by the release (`scripts/release.sh` runs `changelog.py --release`): a pull request adds its fragment and leaves `CHANGELOG.md` alone, so two open PRs never conflict over it. `just changelog --stdout` previews it. `scripts/changelog.py` and `scripts/test_changelog.py` are koan's, byte for byte.
 
 ## Releasing
 
@@ -37,6 +37,8 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **A generated constant exists only when its key is set,** so code that needs it fails to compile without it.
 - **ICU4X is pinned exactly** (`icu_locale = "=2.4.0"`): its display names are unstable API, and it runs only in build scripts and `sdo`.
 - **The app runs in its own process group under `sdo`,** so a terminal's Ctrl-C reaches `sdo` alone and the app receives each signal once.
+- **A SIGKILLed `sdo` leaves the app running.** Ending the app with its parent needs `PR_SET_PDEATHSIG` from an unsafe `pre_exec`, which the workspace's `unsafe_code = "forbid"` rules out, and exists only on Linux.
+- **A version releases only with its `CHANGELOG.md` section**, so `0.0.0` never does.
 - **`sdo` is Unix-only**, for its signal handling; no Windows build is released.
 
 ## Where things live

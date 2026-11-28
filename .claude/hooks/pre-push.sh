@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # PreToolUse hook on Bash (.claude/settings.json). Before a `git push`, runs
 # `cargo fmt` in the tree being pushed and refuses the push (exit 2,
-# reason on stderr) if that leaves unstaged changes. Never commits or amends.
+# reason on stderr) if formatting changed anything. Unstaged work that was
+# already there is compared, not counted, so it does not block a push. Never
+# commits or amends.
 # Reads the hook's JSON on stdin: `.tool_input.command` and `.cwd`.
 set -uo pipefail
 
 input=$(cat)
-if command -v jq >/dev/null 2>&1; then
-  cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
-  cwd=$(jq -r '.cwd // empty' <<<"$input")
-else
-  cmd=$input
-  cwd=
+if ! command -v jq >/dev/null 2>&1; then
+  echo "Pre-push: jq is needed to read the hook's input; install it (mise use -g jq)." >&2
+  exit 2
 fi
+cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
+cwd=$(jq -r '.cwd // empty' <<<"$input")
 
 # A push as a command, at the start of a line or after a separator, with any
 # git options before it (`git -C dir push`). Mentions of the words, as in
@@ -32,12 +33,11 @@ cd "$root" || exit 0
 # Only a Rust tree has anything to format.
 [ -f Cargo.toml ] || exit 0
 
-# The workspace's members only: `--all` also formats path dependencies, and the
-# vendored askama_derive must stay as upstream and its patch left it (it ships
-# a .rustfmt.toml of nightly options that stable rustfmt warns about).
+# The workspace's members, as CI's `cargo fmt --all -- --check` sees them.
 #
 # Hooks run without the user's shell profile, so cargo may not be on PATH:
-# take it through mise, which pins the toolchain, or from rustup's bin.
+# take it through mise, which provides the toolchain mise.toml names, or from
+# rustup's bin.
 if command -v mise >/dev/null 2>&1; then
   fmt=(mise exec -- cargo fmt)
 elif command -v cargo >/dev/null 2>&1; then
@@ -49,13 +49,14 @@ else
   exit 2
 fi
 
+before=$(git diff)
 if ! "${fmt[@]}" >&2; then
   echo "Pre-push: cargo fmt failed in $root; fix that before pushing." >&2
   exit 2
 fi
-if ! git diff --quiet; then
+if [ "$(git diff)" != "$before" ]; then
   {
-    echo "Pre-push: unstaged changes in $root after cargo fmt:"
+    echo "Pre-push: cargo fmt changed files in $root:"
     git diff --name-only
     echo 'Review and commit them yourself, then push again. Refusing to commit or amend.'
   } >&2

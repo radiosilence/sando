@@ -1,11 +1,17 @@
 //! Building the app and running it under the contract: `SANDO_ADDR`,
 //! `SANDO_ASSETS`, readiness on `[app].ready`, and signals passed through.
+//!
+//! `sdo` killed by SIGKILL cannot pass anything on, so the app keeps running:
+//! ending it with its parent needs `PR_SET_PDEATHSIG` from an unsafe
+//! `pre_exec`, which the workspace forbids, and exists only on Linux.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{SocketAddr, TcpStream};
-use std::os::unix::process::CommandExt as _;
+use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -13,7 +19,7 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use sando::config::{Launch, Project};
 use serde::Deserialize;
-use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 
 /// How long a started app has to answer its readiness path. blit's debug
@@ -124,17 +130,27 @@ fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<
 }
 
 /// Starts the app, waits for it to be ready, then waits for it to exit,
-/// passing SIGINT and SIGTERM on.
+/// passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
 ///
 /// The app runs in a process group of its own, so a Ctrl-C at the terminal
 /// reaches `sdo` alone and the app receives each signal exactly once, from
-/// here, along with anything it started.
+/// here, along with anything it started. Its stdin is not the terminal: a
+/// background process group reading or configuring the terminal is stopped
+/// by SIGTTIN or SIGTTOU.
 pub fn serve(
     project: &Project,
     program: Program,
     addr: SocketAddr,
     assets: &Path,
 ) -> anyhow::Result<ExitCode> {
+    // Readiness asks the address, so anything already answering there would
+    // pass it for the app.
+    match TcpListener::bind(addr) {
+        Ok(listener) => drop(listener),
+        Err(error) if error.kind() == ErrorKind::AddrInUse => bail!("{addr} is already in use"),
+        Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
+    }
+
     let mut command = match program {
         Program::Binary(path) => Command::new(path),
         Program::Shell(script) => {
@@ -147,45 +163,129 @@ pub fn serve(
         .current_dir(&project.root)
         .env("SANDO_ADDR", addr.to_string())
         .env("SANDO_ASSETS", assets)
+        .stdin(Stdio::null())
         .process_group(0);
 
-    let mut signals = Signals::new([SIGINT, SIGTERM]).context("installing signal handlers")?;
+    let mut signals = Signals::new(FORWARDED).context("installing signal handlers")?;
     let mut child = command.spawn().context("starting the app")?;
     let group = Pid::from_raw(i32::try_from(child.id()).context("the app's process id")?);
+    let forwarded = Arc::new(AtomicBool::new(false));
     let handle = signals.handle();
-    let forwarder = std::thread::spawn(move || {
-        for signal in signals.forever() {
-            let signal = if signal == SIGINT {
-                Signal::SIGINT
-            } else {
-                Signal::SIGTERM
-            };
-            // The group is gone once the app has exited, which is not an error.
-            let _ = killpg(group, signal);
+    let forwarder = std::thread::spawn({
+        let forwarded = Arc::clone(&forwarded);
+        move || {
+            for signal in signals.forever() {
+                let Ok(signal) = Signal::try_from(signal) else {
+                    continue;
+                };
+                forwarded.store(true, Ordering::SeqCst);
+                // The group is gone once the app has exited, which is not an error.
+                let _ = killpg(group, signal);
+            }
         }
     });
 
-    let ready = &project.config.app.ready;
-    let outcome = wait_ready(&mut child, addr, ready).map(|()| {
-        eprintln!("sdo: serving http://{addr}");
-    });
-    if outcome.is_err() {
-        let _ = killpg(group, Signal::SIGTERM);
-    }
-    let status = child.wait().context("waiting for the app")?;
+    let outcome = run(
+        &mut child,
+        group,
+        addr,
+        &project.config.app.ready,
+        &forwarded,
+    );
     handle.close();
     let _ = forwarder.join();
-    outcome?;
+    outcome
+}
 
-    // A signal sdo passed on is how the app was asked to stop, so exiting on
-    // it is success.
-    use std::os::unix::process::ExitStatusExt as _;
-    Ok(match (status.code(), status.signal()) {
-        (Some(0), _) => ExitCode::SUCCESS,
+/// Signals passed on to the app's group. One of these ending the app is how
+/// it was asked to stop, so exiting on it is success.
+const FORWARDED: [i32; 4] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT];
+
+/// How long the app's group has to exit after SIGTERM before SIGKILL.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn run(
+    child: &mut Child,
+    group: Pid,
+    addr: SocketAddr,
+    ready: &str,
+    forwarded: &AtomicBool,
+) -> anyhow::Result<ExitCode> {
+    let target = probe_addr(addr);
+    if let Err(error) = wait_ready(child, target, ready) {
+        // An app a forwarded signal ended was asked to stop, not failing.
+        if forwarded.load(Ordering::SeqCst)
+            && let Some(status) = child.try_wait().context("checking on the app")?
+        {
+            let _ = killpg(group, Signal::SIGTERM);
+            return Ok(exit_code(status));
+        }
+        eprintln!("sdo: {error:#}");
+        stop(child, group)?;
+        return Ok(ExitCode::FAILURE);
+    }
+    if target == addr {
+        eprintln!("sdo: serving http://{addr}");
+    } else {
+        eprintln!("sdo: serving http://{target} (listening on {addr})");
+    }
+
+    let status = child.wait().context("waiting for the app")?;
+    // Whatever the app started and left behind goes with it.
+    let _ = killpg(group, Signal::SIGTERM);
+    Ok(exit_code(status))
+}
+
+/// sdo's exit for the app's: its code, or success for a signal sdo passed on.
+fn exit_code(status: ExitStatus) -> ExitCode {
+    match (status.code(), status.signal()) {
         (Some(code), _) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
-        (None, Some(signal)) if signal == SIGINT || signal == SIGTERM => ExitCode::SUCCESS,
+        (None, Some(signal)) if FORWARDED.contains(&signal) => ExitCode::SUCCESS,
         (None, _) => ExitCode::FAILURE,
-    })
+    }
+}
+
+/// SIGTERM to the app's group, then SIGKILL to whatever is left of it after
+/// [`STOP_TIMEOUT`]. Returns the app's status.
+fn stop(child: &mut Child, group: Pid) -> anyhow::Result<ExitStatus> {
+    let _ = killpg(group, Signal::SIGTERM);
+    let deadline = Instant::now() + STOP_TIMEOUT;
+    let mut status = None;
+    // Neither the app nor the rest of its group can be waited on with a
+    // timeout, so both are polled: the app until it exits, the group (by
+    // signal 0, once the app is reaped) until it is empty.
+    loop {
+        if status.is_none() {
+            status = child.try_wait().context("checking on the app")?;
+        }
+        if status.is_some() && killpg(group, None).is_err() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = killpg(group, Signal::SIGKILL);
+            break;
+        }
+        std::thread::sleep(PROBE_INTERVAL);
+    }
+    match status {
+        Some(status) => Ok(status),
+        None => child.wait().context("waiting for the app"),
+    }
+}
+
+/// Where readiness is asked. An unspecified address (`0.0.0.0`, `::`) is one
+/// to listen on, not to connect to, so it is asked on the loopback address of
+/// the same family.
+fn probe_addr(addr: SocketAddr) -> SocketAddr {
+    match addr.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => {
+            SocketAddr::new(Ipv4Addr::LOCALHOST.into(), addr.port())
+        }
+        IpAddr::V6(ip) if ip.is_unspecified() => {
+            SocketAddr::new(Ipv6Addr::LOCALHOST.into(), addr.port())
+        }
+        _ => addr,
+    }
 }
 
 fn wait_ready(child: &mut Child, addr: SocketAddr, path: &str) -> anyhow::Result<()> {
@@ -229,4 +329,23 @@ fn probe(addr: SocketAddr, path: &str) -> Option<u16> {
     stream.read_exact(&mut head).ok()?;
     let head = std::str::from_utf8(&head).ok()?;
     head.strip_prefix("HTTP/1.")?.get(2..5)?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unspecified_address_is_probed_on_loopback_of_its_family() {
+        let any4: SocketAddr = "0.0.0.0:3000".parse().expect("an address");
+        let any6: SocketAddr = "[::]:3000".parse().expect("an address");
+        let given: SocketAddr = "192.0.2.1:3000".parse().expect("an address");
+        assert_eq!(probe_addr(any4).to_string(), "127.0.0.1:3000");
+        assert_eq!(probe_addr(any6).to_string(), "[::1]:3000");
+        assert_eq!(
+            probe_addr(given),
+            given,
+            "a given address is probed as it is"
+        );
+    }
 }

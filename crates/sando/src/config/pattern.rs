@@ -1,41 +1,96 @@
 //! Placeholders in configuration strings.
 //!
-//! A placeholder is `{name}` with a lowercase name, and names something the
-//! configuration defines. There is no expression language. Braces that do
-//! not form one (`{}`, `${HOME}`, an awk program) are left alone, so shell
-//! commands need no escaping.
+//! sando's placeholders are `{assets}` and `{locale}`; there is no expression
+//! language. Braces preceded by `$` are never placeholders, so a shell's
+//! `${out}` is the shell's. Any other braces are left alone (`{}`, an awk
+//! program's `{print}`), with two exceptions that catch mistakes: one of
+//! sando's names where the key does not take it, and a name within two edits
+//! of one, such as `{asset}` or `{locales}`. Shell commands need no escaping.
 
 use super::{Config, Prefix, ResolvedLocale};
 
-/// The placeholders in `text`, in order.
-fn placeholders(text: &str) -> impl Iterator<Item = &str> {
+/// Every name sando substitutes, wherever it is allowed.
+const NAMES: &[&str] = &["assets", "locale"];
+
+/// The text inside each pair of braces not preceded by `$`, in order.
+fn braces(text: &str) -> impl Iterator<Item = &str> {
     text.match_indices('{').filter_map(|(start, _)| {
+        if text[..start].ends_with('$') {
+            return None;
+        }
         let rest = &text[start + 1..];
-        let end = rest.find('}')?;
-        let name = &rest[..end];
-        let mut chars = name.chars();
-        let first = chars.next()?;
-        (first.is_ascii_lowercase()
-            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
-        .then_some(name)
+        rest.find('}').map(|end| &rest[..end])
     })
 }
 
-/// Fails on a placeholder in `text` that is not one of `allowed`.
-pub(super) fn check(text: &str, allowed: &[&str], key: &str) -> Result<(), String> {
-    match placeholders(text).find(|name| !allowed.contains(name)) {
-        None => Ok(()),
-        Some(name) if allowed.is_empty() => Err(format!(
-            "{key}: `{{{name}}}` is not a placeholder here; this key takes none"
-        )),
-        Some(name) => {
-            let allowed: Vec<_> = allowed.iter().map(|a| format!("`{{{a}}}`")).collect();
-            Err(format!(
-                "{key}: `{{{name}}}` is not a placeholder here; this key takes {}",
-                allowed.join(", ")
-            ))
+/// `text` with each `{name}` not preceded by `$` replaced by `value`.
+pub fn substitute(text: &str, name: &str, value: &str) -> String {
+    let placeholder = format!("{{{name}}}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&placeholder) {
+        out.push_str(&rest[..at]);
+        if rest[..at].ends_with('$') {
+            out.push_str(&placeholder);
+        } else {
+            out.push_str(value);
+        }
+        rest = &rest[at + placeholder.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The number of single-character insertions, deletions and substitutions
+/// that turn `a` into `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let above = row[j + 1];
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(ca != *cb));
+            diagonal = above;
         }
     }
+    row[b.len()]
+}
+
+/// Fails on one of sando's names in `text` that is not one of `allowed`,
+/// and on a near miss of one.
+pub(super) fn check(text: &str, allowed: &[&str], key: &str) -> Result<(), String> {
+    for name in braces(text) {
+        if NAMES.contains(&name) {
+            if allowed.contains(&name) {
+                continue;
+            }
+            if allowed.is_empty() {
+                return Err(format!(
+                    "{key}: `{{{name}}}` is not a placeholder here; this key takes none"
+                ));
+            }
+            let allowed: Vec<_> = allowed.iter().map(|a| format!("`{{{a}}}`")).collect();
+            return Err(format!(
+                "{key}: `{{{name}}}` is not a placeholder here; this key takes {}",
+                allowed.join(", ")
+            ));
+        }
+        // A length more than two away cannot be within two edits.
+        let near = NAMES
+            .iter()
+            .filter(|known| name.len().abs_diff(known.len()) <= 2)
+            .find(|known| distance(name, known) <= 2);
+        if let Some(known) = near {
+            return Err(format!(
+                "{key}: `{{{name}}}` is not a placeholder; did you mean `{{{known}}}`?"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `[prerender].entries`, each with `{locale}` expanded over the locales.

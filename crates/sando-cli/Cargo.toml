@@ -24,6 +24,9 @@ serde = { workspace = true }
 serde_json.workspace = true
 signal-hook.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 # `cargo binstall sando-cli` takes the release's archive rather than building.
 # The asset names are a contract with mise's `github:` backend too.
 [package.metadata.binstall]
