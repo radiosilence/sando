@@ -37,6 +37,7 @@ const STYLES: Styles = Styles::styled()
 const EXAMPLES: &str = "\
 Examples:
   sdo check                      Validate Sando.toml and show what it resolves to
+  sdo build                      Prerender the site into dist/
   sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
   sdo -C sites/blog serve        Run the site in another directory
   sdo completions zsh > ~/.zfunc/_sdo
@@ -132,6 +133,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             print(|out| check(out, &project, &cwd))
         }
         Command::Build => {
+            let (cwd, project) = discover()?;
             let assets = assets::build(&project)?;
             let program = app::build(&project)?;
             let dist = project.root.join("dist");
@@ -145,13 +147,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 )
             })?;
             let shown = dist.strip_prefix(&cwd).unwrap_or(&dist);
-            println!(
-                "Prerendered {} pages and {} assets into {}",
-                summary.pages,
-                summary.files,
-                shown.display()
-            );
-            Ok(ExitCode::SUCCESS)
+            print(|out| {
+                writeln!(
+                    out,
+                    "Prerendered {} pages and {} assets into {}",
+                    summary.pages,
+                    summary.files,
+                    shown.display()
+                )
+            })
         }
         Command::Serve { addr } => {
             let (_, project) = discover()?;
@@ -228,7 +232,7 @@ mod cli_tests {
             &mut script,
         );
         let script = String::from_utf8(script).expect("a completion script is text");
-        for name in ["check", "serve", "completions"] {
+        for name in ["check", "build", "serve", "completions"] {
             assert!(script.contains(name), "the zsh completions name {name}");
         }
     }
