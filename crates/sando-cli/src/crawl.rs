@@ -15,6 +15,10 @@
 //! path. Redirects are not followed: a static host would answer the path
 //! with a page, not a redirect, so any status but 200 fails the build, after
 //! the crawl has found every such path.
+//!
+//! The app is stopped with SIGINT once the crawl is done, not SIGTERM, which
+//! a service following the standard answers by serving on while an ingress
+//! drops it; `app::with_app` escalates to SIGTERM and SIGKILL.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;

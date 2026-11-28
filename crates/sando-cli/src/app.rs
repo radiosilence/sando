@@ -157,7 +157,9 @@ pub fn serve(
 }
 
 /// Starts the app on a free loopback port, waits for it to be ready, runs
-/// `work` against its address and stops it, however `work` ends.
+/// `work` against its address and stops it, however `work` ends: SIGINT to
+/// its group, then SIGTERM and SIGKILL, each after [`STOP_TIMEOUT`], for
+/// whatever has not stopped.
 ///
 /// A signal to `sdo` meanwhile is passed on as `serve` passes it, and the
 /// work then fails as `interrupted`.
@@ -178,7 +180,15 @@ pub fn with_app<T>(
         Ok(()) => work(addr),
         Err(error) => Err(error),
     };
-    let stopped = stop(&mut app.child, app.group);
+    // SIGINT says the work is done. SIGTERM asks a service to drain, and the
+    // standard (§7) has it serve on for an ingress to drop its endpoint, which
+    // nothing here needs; Ctrl-C skips that. SIGTERM, then SIGKILL, follow for
+    // an app that does not stop on SIGINT.
+    let stopped = stop(
+        &mut app.child,
+        app.group,
+        &[Signal::SIGINT, Signal::SIGTERM],
+    );
     let interrupted = app.forwarded.load(Ordering::SeqCst);
     app.finish();
     if interrupted {
@@ -265,7 +275,7 @@ impl Started {
 /// it was asked to stop, so exiting on it is success.
 const FORWARDED: [i32; 4] = [SIGINT, SIGTERM, SIGHUP, SIGQUIT];
 
-/// How long the app's group has to exit after SIGTERM before SIGKILL.
+/// How long the app's group has to exit after each signal before the next.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn run(
@@ -285,7 +295,7 @@ fn run(
             return Ok(exit_code(status));
         }
         eprintln!("sdo: {error:#}");
-        stop(child, group)?;
+        stop(child, group, &[Signal::SIGTERM])?;
         return Ok(ExitCode::FAILURE);
     }
     if target == addr {
@@ -309,28 +319,45 @@ fn exit_code(status: ExitStatus) -> ExitCode {
     }
 }
 
-/// SIGTERM to the app's group, then SIGKILL to whatever is left of it after
-/// [`STOP_TIMEOUT`]. Returns the app's status.
-fn stop(child: &mut Child, group: Pid) -> anyhow::Result<ExitStatus> {
-    let _ = killpg(group, Signal::SIGTERM);
-    let deadline = Instant::now() + STOP_TIMEOUT;
+/// Signals to the app's group in turn, each given [`STOP_TIMEOUT`] to empty
+/// it before the next, then SIGKILL to whatever is left. Returns the app's
+/// status.
+fn stop(child: &mut Child, group: Pid, signals: &[Signal]) -> anyhow::Result<ExitStatus> {
     let mut status = None;
-    // Neither the app nor the rest of its group can be waited on with a
-    // timeout, so both are polled: the app until it exits, the group (by
-    // signal 0, once the app is reaped) until it is empty.
+    for &signal in signals {
+        let _ = killpg(group, signal);
+        if stopped_within(child, group, &mut status)? {
+            return finished(child, status);
+        }
+    }
+    let _ = killpg(group, Signal::SIGKILL);
+    finished(child, status)
+}
+
+/// Whether the app has exited and its group is empty within [`STOP_TIMEOUT`].
+/// Neither can be waited on with a timeout, so both are polled: the app until
+/// it exits, the group (by signal 0, once the app is reaped) until it is empty.
+fn stopped_within(
+    child: &mut Child,
+    group: Pid,
+    status: &mut Option<ExitStatus>,
+) -> anyhow::Result<bool> {
+    let deadline = Instant::now() + STOP_TIMEOUT;
     loop {
         if status.is_none() {
-            status = child.try_wait().context("checking on the app")?;
+            *status = child.try_wait().context("checking on the app")?;
         }
         if status.is_some() && killpg(group, None).is_err() {
-            break;
+            return Ok(true);
         }
         if Instant::now() >= deadline {
-            let _ = killpg(group, Signal::SIGKILL);
-            break;
+            return Ok(false);
         }
         std::thread::sleep(PROBE_INTERVAL);
     }
+}
+
+fn finished(child: &mut Child, status: Option<ExitStatus>) -> anyhow::Result<ExitStatus> {
     match status {
         Some(status) => Ok(status),
         None => child.wait().context("waiting for the app"),

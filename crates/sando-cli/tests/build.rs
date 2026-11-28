@@ -1,7 +1,8 @@
 //! `sdo build` end to end. On the example site: the assets are published at
 //! hashed names with their references rewritten, and every page and asset
 //! the crawl reaches is written to `dist/`. On sites whose app is Python's
-//! static file server: which links the crawl follows, and what fails it.
+//! static file server: which links the crawl follows, what fails it, and how
+//! the app is stopped afterwards.
 //!
 //! The example is built into a target directory of its own, as in
 //! `serve.rs`: the test's cargo holds the workspace's.
@@ -230,4 +231,69 @@ fn an_entry_that_cannot_be_fetched_fails_the_build() {
         stderr.contains("/declared.txt (404 Not Found), linked from [prerender].entries"),
         "{stderr}"
     );
+}
+
+/// A site whose app is Python's static file server serving `index.html`,
+/// with `handlers` run first: Python that sets signal handlers, each writing
+/// the signal's name to `signal` before exiting.
+fn signalled_site(handlers: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    std::fs::write(
+        dir.path().join("Sando.toml"),
+        "[app]\ncommand = \"exec python3 server.py\"\n",
+    )
+    .expect("writing Sando.toml");
+    std::fs::write(
+        dir.path().join("server.py"),
+        format!(
+            r#"import functools, http.server, os, signal
+
+def record(number, frame):
+    with open("signal", "w") as f:
+        f.write(signal.Signals(number).name)
+    os._exit(0)
+
+{handlers}
+port = int(os.environ["SANDO_ADDR"].rsplit(":", 1)[1])
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory="site")
+http.server.HTTPServer(("127.0.0.1", port), handler).serve_forever()
+"#
+        ),
+    )
+    .expect("writing server.py");
+    std::fs::create_dir(dir.path().join("site")).expect("creating the site");
+    std::fs::write(dir.path().join("site/index.html"), "Home").expect("writing a page");
+    dir
+}
+
+#[test]
+fn the_app_is_stopped_with_sigint_once_the_crawl_is_done() {
+    let site = signalled_site(
+        "signal.signal(signal.SIGINT, record)\nsignal.signal(signal.SIGTERM, record)",
+    );
+    let output = sdo_build(site.path());
+    assert!(
+        output.status.success(),
+        "sdo build succeeds: {}",
+        output.status
+    );
+    assert_eq!(
+        read(&site.path().join("signal")),
+        "SIGINT",
+        "SIGINT says the crawl is done; SIGTERM would ask a service to drain"
+    );
+}
+
+#[test]
+fn an_app_that_ignores_sigint_is_stopped_with_sigterm() {
+    let site = signalled_site(
+        "signal.signal(signal.SIGINT, signal.SIG_IGN)\nsignal.signal(signal.SIGTERM, record)",
+    );
+    let output = sdo_build(site.path());
+    assert!(
+        output.status.success(),
+        "sdo build succeeds: {}",
+        output.status
+    );
+    assert_eq!(read(&site.path().join("signal")), "SIGTERM");
 }

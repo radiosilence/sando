@@ -26,7 +26,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | Command | Does |
 |---|---|
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
-| `sdo build` | Publishes the assets, builds the app in release mode, runs it on a free loopback port and crawls it into `dist/` beside `Sando.toml`, then stops it. |
+| `sdo build` | Publishes the assets, builds the app in release mode, runs it on a free loopback port and crawls it into `dist/` beside `Sando.toml`, then stops it with SIGINT (below). |
 | `sdo serve [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 
 `sdo dev` is the next stage of the plan.
@@ -48,6 +48,8 @@ Steps write sources and the app reads published names, so they are separate dire
 - **Links are followed** from HTML (`href`, `src`, `srcset`, `poster`, and a meta's `content`, which carries Open Graph URLs), stylesheets (`url()`, `@import`) and JSON responses such as a web manifest (strings that are paths, and relative `src` and `start_url`). Only the app's own paths are followed: root paths, relative paths and absolute URLs on `[site].origin`.
 - **An HTML response is a page**, written as `<path>/index.html`; anything else is written at its path. `/cv` and `/cv/` are one page, fetched as first found.
 - **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
+
+- **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
 
 sando cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
 
