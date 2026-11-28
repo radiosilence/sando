@@ -9,6 +9,7 @@
 mod app;
 mod assets;
 
+use std::io::Write;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -80,6 +81,21 @@ Install, for example:
     },
 }
 
+/// Writes to stdout, treating a reader that has gone (`sdo check | head`) as
+/// the end of the output rather than an error: `println!` panics on it, and
+/// Rust ignores SIGPIPE, so the shell's usual quiet exit has to be written.
+fn print(
+    write: impl FnOnce(&mut std::io::StdoutLock<'static>) -> std::io::Result<()>,
+) -> anyhow::Result<ExitCode> {
+    let mut out = std::io::stdout().lock();
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(ExitCode::SUCCESS),
+        result => result
+            .context("writing to stdout")
+            .map(|()| ExitCode::SUCCESS),
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -104,13 +120,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     };
     match cli.command {
         Command::Completions { shell } => {
-            clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut std::io::stdout());
-            Ok(ExitCode::SUCCESS)
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut script);
+            print(|out| out.write_all(&script))
         }
         Command::Check => {
             let (cwd, project) = discover()?;
-            check(&project, &cwd);
-            Ok(ExitCode::SUCCESS)
+            print(|out| check(out, &project, &cwd))
         }
         Command::Serve { addr } => {
             let (_, project) = discover()?;
@@ -122,18 +138,19 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
-fn check(project: &Project, cwd: &Path) {
+/// What the configuration resolves to, for a person to read.
+fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result<()> {
     let file = project.file.strip_prefix(cwd).unwrap_or(&project.file);
-    println!("{} is valid", file.display());
+    writeln!(out, "{} is valid", file.display())?;
     match &project.launch {
         Launch::Cargo { package, bin } => match bin {
-            Some(bin) => println!("app: cargo package {package}, binary {bin}"),
-            None => println!("app: cargo package {package}"),
+            Some(bin) => writeln!(out, "app: cargo package {package}, binary {bin}")?,
+            None => writeln!(out, "app: cargo package {package}")?,
         },
-        Launch::Command { command, .. } => println!("app: {command}"),
+        Launch::Command { command, .. } => writeln!(out, "app: {command}")?,
     }
     if !project.locales.is_empty() {
-        println!("locales:");
+        writeln!(out, "locales:")?;
         let width = project
             .locales
             .iter()
@@ -151,18 +168,20 @@ fn check(project: &Project, cwd: &Path) {
             } else {
                 &locale.prefix
             };
-            println!(
+            writeln!(
+                out,
                 "  {:width$}  {}  {}{place}  at {prefix}",
                 locale.code, locale.direction, locale.name
-            );
+            )?;
         }
     }
     if !project.entries.is_empty() {
-        println!("entries: {}", project.entries.join(" "));
+        writeln!(out, "entries: {}", project.entries.join(" "))?;
     }
     for step in &project.config.steps {
-        println!("step: {}", step.name);
+        writeln!(out, "step: {}", step.name)?;
     }
+    Ok(())
 }
 
 #[cfg(test)]
