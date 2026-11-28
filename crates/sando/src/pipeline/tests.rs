@@ -74,7 +74,7 @@ fn json_strings_with_escapes_are_not_references() {
         .into_iter()
         .map(|r| &json[r])
         .collect();
-    assert_eq!(found, ["src", "/a.png", "c", "plain"]);
+    assert_eq!(found, ["src", "/a.png", "b", "c", "plain"]);
 }
 
 #[test]
