@@ -18,7 +18,7 @@ Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<
 
 ## Releasing
 
-`just release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN`, `CARGO_REGISTRY_TOKEN` and the Apple signing secrets.
+`just release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN` and `CARGO_REGISTRY_TOKEN`. The macOS binary is signed and notarised only when the Apple signing secrets are set, and ships unsigned with a warning otherwise.
 
 ## CI/CD
 

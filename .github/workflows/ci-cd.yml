@@ -339,9 +339,11 @@ jobs:
   # merges rather than half way through publishing) and the schedule (these
   # runners' only cache, which would otherwise always have expired by the next
   # release) take these runners. A release signs and notarises the macOS
-  # binary, so it runs from a browser download without clearing quarantine;
-  # the notarise action fails when its secrets are missing rather than letting
-  # an unsigned binary ship. Started by `changes` rather than after `Checks`:
+  # binary when the repository has the Apple signing secrets, so it runs from
+  # a browser download without clearing quarantine. Until they are set it ships
+  # unsigned with a warning: mise, cargo-binstall and curl set no quarantine
+  # attribute, so only a browser download needs `xattr -d com.apple.quarantine`.
+  # Started by `changes` rather than after `Checks`:
   # these are the longest jobs, and publish nothing.
   build:
     name: Build (${{ matrix.target }})
@@ -363,6 +365,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       SHIP: ${{ github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' }}
+      SIGN: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
     defaults:
       run:
         shell: bash
@@ -381,8 +384,11 @@ jobs:
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - run: cargo build --release --locked -p sando-cli --target "$TARGET"
+      - name: Note an unsigned macOS binary
+        if: env.SHIP == 'true' && env.SIGN != 'true' && contains(matrix.target, 'apple-darwin')
+        run: echo "::warning::the Apple signing secrets are not set; sdo for $TARGET ships unsigned and not notarised"
       - name: Sign and notarise
-        if: env.SHIP == 'true' && contains(matrix.target, 'apple-darwin')
+        if: env.SHIP == 'true' && env.SIGN == 'true' && contains(matrix.target, 'apple-darwin')
         uses: radiosilence/blit-workflows/macos-notarise@c8a650dfa5a0fbe012c61eab28f615c1983aee18
         with:
           binaries: |
