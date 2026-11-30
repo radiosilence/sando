@@ -30,12 +30,18 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many lines of the app's output are kept for the page.
 const TAIL: usize = 60;
 
+/// How long an app's output is waited for after it exits. Its pipes close
+/// with it, unless something it started keeps them open.
+const DRAIN: Duration = Duration::from_millis(500);
+
 pub struct Instance {
     pub addr: SocketAddr,
     group: Pid,
     /// How the process ended, once it has.
     exited: watch::Receiver<Option<String>>,
     output: Tail,
+    /// The tasks copying its stdout and stderr, which end with the pipes.
+    readers: Vec<tokio::task::JoinHandle<()>>,
     groups: Groups,
 }
 
@@ -53,7 +59,7 @@ impl Groups {
     /// SIGTERM to each group left.
     pub fn kill(&self) {
         for group in self.lock().drain() {
-            let _ = killpg(group, Signal::SIGTERM);
+            signal_group(group, Signal::SIGTERM);
         }
     }
 }
@@ -98,11 +104,12 @@ impl Instance {
             .ok_or_else(|| failed("The app exited as it started".into(), String::new()))?;
         groups.lock().insert(group);
         let output = Tail::default();
+        let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            tokio::spawn(output.clone().forward(stdout, false));
+            readers.push(tokio::spawn(output.clone().forward(stdout, false)));
         }
         if let Some(stderr) = child.stderr.take() {
-            tokio::spawn(output.clone().forward(stderr, true));
+            readers.push(tokio::spawn(output.clone().forward(stderr, true)));
         }
         let (exit, exited) = watch::channel(None);
         tokio::spawn(async move {
@@ -112,18 +119,19 @@ impl Instance {
             };
             let _ = exit.send(Some(how));
         });
-        let instance = Self {
+        let mut instance = Self {
             addr,
             group,
             exited,
             output,
+            readers,
             groups,
         };
         match instance.wait_ready(ready).await {
             Ok(()) => Ok(instance),
             Err(title) => {
-                let detail = instance.output.text();
-                instance.stop().await;
+                let detail = instance.last_words().await;
+                instance.stop(Signal::SIGINT).await;
                 Err(Failure { title, detail })
             }
         }
@@ -164,24 +172,40 @@ impl Instance {
         self.exited.clone()
     }
 
-    /// The app's last lines of output.
-    pub fn output(&self) -> String {
+    /// The app's last lines of output, once what it wrote as it exited has
+    /// been read: the panic or error that ended it is usually the last.
+    pub async fn last_words(&mut self) -> String {
+        if self.exited.borrow().is_some() {
+            let deadline = Instant::now() + DRAIN;
+            for reader in self.readers.drain(..) {
+                let _ = tokio::time::timeout_at(deadline, reader).await;
+            }
+        }
         self.output.text()
     }
 
-    /// Stops the app: SIGINT to its group, which skips a drain (nothing is
-    /// routing to it any more), then SIGTERM and SIGKILL for one that does
-    /// not stop, and SIGTERM to whatever it left in its group.
-    pub async fn stop(mut self) {
-        for signal in [Signal::SIGINT, Signal::SIGTERM, Signal::SIGKILL] {
+    /// Stops the app: `first` to its group, then SIGTERM and SIGKILL for one
+    /// that does not stop, and SIGTERM to whatever it left in its group.
+    /// An instance being replaced gets SIGINT first, which skips a drain:
+    /// nothing routes to it any more.
+    pub async fn stop(mut self, first: Signal) {
+        for signal in [first, Signal::SIGTERM, Signal::SIGKILL] {
             let _ = killpg(self.group, signal);
             let ended = self.exited.wait_for(Option::is_some);
             if tokio::time::timeout(STOP_TIMEOUT, ended).await.is_ok() {
                 break;
             }
         }
-        let _ = killpg(self.group, Signal::SIGTERM);
+        signal_group(self.group, Signal::SIGTERM);
         self.groups.lock().remove(&self.group);
+    }
+}
+
+/// `signal` to `group` if it still has a member. An empty group's ID can be
+/// taken by a new process group, which this would otherwise reach.
+fn signal_group(group: Pid, signal: Signal) {
+    if killpg(group, None).is_ok() {
+        let _ = killpg(group, signal);
     }
 }
 

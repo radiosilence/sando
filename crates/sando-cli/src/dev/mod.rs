@@ -85,6 +85,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         current: None,
         basis: None,
         dirty: true,
+        restart: true,
         busy: false,
         reload: false,
         running: HashSet::new(),
@@ -93,11 +94,15 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         watching,
     };
     let outcome = tokio::select! {
-        served = server.into_future() => served.context("serving"),
+        served = server.into_future() => served.context("serving").map(|()| Signal::SIGTERM),
         done = session.run(changes) => done,
     };
-    session.shutdown().await;
-    outcome.map(|()| ExitCode::SUCCESS)
+    // The signal that ended the session is the first the app gets, as under
+    // `sdo serve`; one that ended for another reason is asked to stop.
+    session
+        .shutdown(*outcome.as_ref().unwrap_or(&Signal::SIGTERM))
+        .await;
+    outcome.map(|_| ExitCode::SUCCESS)
 }
 
 /// Stages the assets, running each step's `build` command, and publishes
@@ -125,9 +130,9 @@ struct Layout {
     assets: Option<PathBuf>,
     staging: PathBuf,
     public: PathBuf,
-    /// The directories the app is built from or reads as it runs: the cargo
-    /// workspace's packages, or the whole site for an app cargo does not
-    /// build.
+    /// The directories the app is built from or reads as it runs: its cargo
+    /// package and the packages it depends on by path, or the whole site for
+    /// an app cargo does not build.
     app: Vec<PathBuf>,
     /// Files outside those that the build reads.
     files: Vec<PathBuf>,
@@ -135,7 +140,7 @@ struct Layout {
     templates: Vec<PathBuf>,
     /// Never watched: build output.
     excluded: Vec<PathBuf>,
-    /// Each step with a `dev` command, by index, and what it runs on.
+    /// Each step that names the files it reads (`on`), by index.
     steps: Vec<(usize, GlobSet)>,
 }
 
@@ -149,7 +154,18 @@ struct Metadata {
 
 #[derive(Deserialize)]
 struct MetadataPackage {
+    name: String,
     manifest_path: PathBuf,
+    #[serde(default)]
+    dependencies: Vec<MetadataDependency>,
+}
+
+#[derive(Deserialize)]
+struct MetadataDependency {
+    /// Set for a dependency by path.
+    path: Option<PathBuf>,
+    /// `dev`, `build`, or none for a normal dependency.
+    kind: Option<String>,
 }
 
 /// The parts of `askama.toml` that decide where templates are and whether
@@ -187,8 +203,8 @@ impl Layout {
         let mut excluded = vec![root.join("target"), root.join("dist")];
         let mut files = vec![project.file.clone()];
         let mut watch = root.clone();
-        let app = match project.launch {
-            Launch::Cargo { .. } => {
+        let app = match &project.launch {
+            Launch::Cargo { package, .. } => {
                 let output = tokio::process::Command::new(
                     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
                 )
@@ -212,12 +228,41 @@ impl Layout {
                 if let Ok(target) = canonical(&metadata.target_directory) {
                     excluded.push(target);
                 }
-                metadata
+                // The package and what it depends on by path, transitively;
+                // another package in the workspace is not the site's.
+                let dir =
+                    |p: &MetadataPackage| p.manifest_path.parent().and_then(|d| canonical(d).ok());
+                let packages: BTreeMap<PathBuf, &MetadataPackage> = metadata
                     .packages
                     .iter()
-                    .filter_map(|p| p.manifest_path.parent())
-                    .map(canonical)
-                    .collect::<anyhow::Result<Vec<_>>>()?
+                    .filter_map(|p| Some((dir(p)?, p)))
+                    .collect();
+                let start = metadata
+                    .packages
+                    .iter()
+                    .find(|p| p.name == *package)
+                    .and_then(dir)
+                    .with_context(|| format!("cargo metadata lists no package {package}"))?;
+                let mut app = vec![start.clone()];
+                let mut queue = vec![start];
+                while let Some(current) = queue.pop() {
+                    let Some(found) = packages.get(&current) else {
+                        continue;
+                    };
+                    for dependency in &found.dependencies {
+                        if dependency.kind.as_deref() == Some("dev") {
+                            continue;
+                        }
+                        if let Some(path) =
+                            dependency.path.as_deref().and_then(|p| canonical(p).ok())
+                            && !app.contains(&path)
+                        {
+                            app.push(path.clone());
+                            queue.push(path);
+                        }
+                    }
+                }
+                app
             }
             Launch::Command { .. } => vec![root.clone()],
         };
@@ -248,7 +293,7 @@ impl Layout {
 
         let mut steps = Vec::new();
         for (index, step) in project.config.steps.iter().enumerate() {
-            if step.dev.is_none() {
+            if step.on.is_empty() {
                 continue;
             }
             let mut globs = GlobSetBuilder::new();
@@ -333,6 +378,7 @@ enum Done {
         result: Result<cargo::Built, Failure>,
         snapshot: Snapshot,
         started: Instant,
+        restart: bool,
     },
     Started {
         result: Result<Instance, Failure>,
@@ -354,6 +400,9 @@ struct Session {
     basis: Option<Snapshot>,
     /// Whether a change since the last build started needs another.
     dirty: bool,
+    /// Whether one of those changes is the app's rather than a step's, so
+    /// that the app is restarted even when cargo compiles nothing.
+    restart: bool,
     /// Whether a build or a start is under way.
     busy: bool,
     /// Whether `Sando.toml` changed and is to be read again.
@@ -371,7 +420,7 @@ impl Session {
     async fn run(
         &mut self,
         mut changes: mpsc::UnboundedReceiver<Vec<PathBuf>>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Signal> {
         let mut interrupt = signal(SignalKind::interrupt()).context("handling SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;
         let mut hangup = signal(SignalKind::hangup()).context("handling SIGHUP")?;
@@ -397,11 +446,11 @@ impl Session {
                     None => bail!("the file watcher stopped"),
                 },
                 Some(finished) = done.recv() => self.finished(finished, &jobs),
-                how = exited => self.crashed(&how),
-                _ = interrupt.recv() => return Ok(()),
-                _ = terminate.recv() => return Ok(()),
-                _ = hangup.recv() => return Ok(()),
-                _ = quit.recv() => return Ok(()),
+                how = exited => self.crashed(&how).await,
+                _ = interrupt.recv() => return Ok(Signal::SIGINT),
+                _ = terminate.recv() => return Ok(Signal::SIGTERM),
+                _ = hangup.recv() => return Ok(Signal::SIGHUP),
+                _ = quit.recv() => return Ok(Signal::SIGQUIT),
             }
             if self.reload {
                 self.reload = false;
@@ -427,8 +476,16 @@ impl Session {
             Err(error) => return self.misconfigured(format!("{error:#}")),
         };
         self.watching.stop();
-        if let Err(error) = prepare(&project, &layout).await {
-            self.misconfigured(format!("{error:#}"));
+        match prepare(&project, &layout).await {
+            Ok(()) => self.shared.assets_published(),
+            Err(error) => {
+                let failure = Failure {
+                    title: format!("{error:#}"),
+                    detail: String::new(),
+                };
+                eprintln!("sdo: {}", failure.title);
+                self.shared.assets_failed(failure);
+            }
         }
         match Watching::start(&project, &layout) {
             Ok(watching) => self.watching = watching,
@@ -449,6 +506,7 @@ impl Session {
 
     fn build(&mut self, jobs: &mpsc::UnboundedSender<Done>) {
         self.dirty = false;
+        let restart = std::mem::take(&mut self.restart);
         self.busy = true;
         self.shared.building();
         let snapshot = self.layout.snapshot();
@@ -460,6 +518,7 @@ impl Session {
                 result,
                 snapshot,
                 started,
+                restart,
             });
         });
     }
@@ -470,17 +529,24 @@ impl Session {
                 result,
                 snapshot,
                 started,
+                restart,
             } => {
                 self.busy = false;
                 // Something changed during the build, so another follows at
                 // once, and this one is not worth starting.
                 if self.dirty {
+                    self.restart |= restart;
                     return;
                 }
                 match result {
                     Err(failure) => {
                         eprintln!("sdo: {}", failure.title);
                         self.shared.failed(failure);
+                    }
+                    // Only a step's input changed, and the step has it.
+                    Ok(built) if !built.compiled && !restart && self.current.is_some() => {
+                        eprintln!("sdo: nothing to restart");
+                        self.shared.idle();
                     }
                     Ok(built) => {
                         self.busy = true;
@@ -533,7 +599,7 @@ impl Session {
                             Some(previous) => {
                                 let what = if compiled { "rebuilt" } else { "restarted" };
                                 eprintln!("sdo: {what} in {took:.2}s");
-                                tokio::spawn(previous.stop());
+                                tokio::spawn(previous.stop(Signal::SIGINT));
                             }
                         }
                     }
@@ -554,11 +620,16 @@ impl Session {
         let mut app = Vec::new();
         let mut template = false;
         let mut steps = BTreeSet::new();
+        let mut claimed_only = true;
         for path in paths {
+            let mut claimed = false;
             if let Ok(relative) = path.strip_prefix(&layout.root) {
                 for (index, globs) in &layout.steps {
                     if globs.is_match(relative) {
-                        steps.insert(*index);
+                        claimed = true;
+                        if self.project.config.steps[*index].dev.is_some() {
+                            steps.insert(*index);
+                        }
                     }
                 }
             }
@@ -581,6 +652,7 @@ impl Session {
             if layout.is_app(path) {
                 app.push(path);
                 template |= layout.is_template(path);
+                claimed_only &= claimed;
             }
         }
         if let Some(first) = app.first() {
@@ -590,6 +662,7 @@ impl Session {
                 n => eprintln!("sdo: {} and {} more changed", shown.display(), n - 1),
             }
             self.dirty = true;
+            self.restart |= !claimed_only;
         }
         if publish {
             match republish(
@@ -597,18 +670,20 @@ impl Session {
                 &layout.public,
                 assets::options(&self.project),
             ) {
-                Ok(done) if done.changed => {
-                    eprintln!("sdo: republished the assets");
-                    self.shared.changed();
+                Ok(done) => {
+                    self.shared.assets_published();
+                    if done.changed {
+                        eprintln!("sdo: republished the assets");
+                        self.shared.changed();
+                    }
                 }
-                Ok(_) => {}
                 Err(error) => {
                     let failure = Failure {
                         title: format!("Publishing the assets failed: {error}"),
                         detail: String::new(),
                     };
                     eprintln!("sdo: {}", failure.title);
-                    self.shared.failed(failure);
+                    self.shared.assets_failed(failure);
                 }
             }
         }
@@ -663,8 +738,8 @@ impl Session {
         });
     }
 
-    fn crashed(&mut self, how: &str) {
-        let Some(instance) = self.current.take() else {
+    async fn crashed(&mut self, how: &str) {
+        let Some(mut instance) = self.current.take() else {
             return;
         };
         self.shared.set_upstream(None);
@@ -672,17 +747,17 @@ impl Session {
         self.basis = None;
         let failure = Failure {
             title: format!("The app exited ({how})"),
-            detail: instance.output(),
+            detail: instance.last_words().await,
         };
         eprintln!("sdo: {}", failure.title);
         self.shared.failed(failure);
-        tokio::spawn(instance.stop());
+        tokio::spawn(instance.stop(Signal::SIGINT));
     }
 
-    async fn shutdown(&mut self) {
+    async fn shutdown(&mut self, signal: Signal) {
         self.watching.stop();
         if let Some(instance) = self.current.take() {
-            instance.stop().await;
+            instance.stop(signal).await;
         }
         // Instances still starting, or still being stopped.
         self.groups.kill();

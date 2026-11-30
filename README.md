@@ -41,9 +41,9 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | Anything cargo compiles: Rust, templates, `Sando.toml` | Rebuilt, started, switched to. `sdo` also reads `Sando.toml` again itself, restaging the assets and restarting the steps. |
 | Any other file in the workspace's packages that git does not ignore: Typst or Markdown read at startup, catalogues, fonts | cargo reports nothing to compile, so the app is restarted from the same binary. No list of the files an app reads is needed. |
 | An asset, or what a step writes into the staging directory | Republished; no restart. `sando::Assets` re-reads the manifest in a debug build. |
-| A file matching a step's `on` | The step's `dev` command runs. A step's `watch` command runs for the whole session. |
+| A file matching a step's `on` | The step's `dev` command runs; a `watch` command runs for the whole session and sees it itself. The file is the step's, so when cargo compiles nothing for it the app is left running. |
 
-Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
+While cargo builds, a bar sweeps across the top of each open page and a badge in its corner says so. Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
 
 The script and its event stream are same-origin, under `/_sando/`, which the proxy keeps for itself, so a policy of `script-src 'self'` and `connect-src 'self'` admits them. One tab holds the event stream and passes it to the others, since a browser opens at most six HTTP/1.1 connections to a host and every stream holds one. The proxy asks the app for uncompressed responses so it can inject the script, passes `text/event-stream` responses and upgraded connections (WebSockets) through as they arrive, leaves a response to a Datastar request (`datastar-request`) as it is, and sends a request without a body again when the instance it reached was stopped by a swap. `sdo build` crawls the app directly, so nothing of this reaches `dist/`.
 
@@ -115,6 +115,7 @@ entries = ["/{locale}/", "/robots.txt"]
 name = "tailwind"
 build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify"
 watch = "tailwindcss --input styles/app.css --output {assets}/style.css --watch"
+on = ["styles/**"]                # its inputs: a change runs no restart of the app
 
 [[steps]]
 name = "messages"

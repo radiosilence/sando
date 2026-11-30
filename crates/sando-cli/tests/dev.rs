@@ -74,6 +74,21 @@ fn site(workspace: &Path) -> tempfile::TempDir {
     }
     std::fs::copy(workspace.join("Cargo.lock"), dir.path().join("Cargo.lock"))
         .expect("copying the lockfile");
+    // A step that owns the files it reads, as Tailwind owns its stylesheet.
+    std::fs::create_dir_all(dir.path().join("styles")).expect("creating styles/");
+    std::fs::write(dir.path().join("styles/extra.css"), "a { color: red; }\n")
+        .expect("writing a step's input");
+    let mut config = std::fs::read_to_string(dir.path().join("Sando.toml")).expect("Sando.toml");
+    config.push_str(
+        r#"
+[[steps]]
+name = "extra"
+build = "cp styles/extra.css {assets}/extra.css"
+dev = "cp styles/extra.css {assets}/extra.css"
+on = ["styles/**"]
+"#,
+    );
+    std::fs::write(dir.path().join("Sando.toml"), config).expect("adding a step");
     let sando = workspace.join("crates/sando");
     let sando = sando.to_str().expect("a UTF-8 path");
     std::fs::write(
@@ -166,6 +181,21 @@ fn status(
             Ok(status) if want(&status) => return status,
             Ok(_) => continue,
             Err(_) => panic!("no status where {what} within {timeout:?}; sdo's output is above"),
+        }
+    }
+}
+
+/// Waits for lines of sdo's output containing each of `texts`, in any order.
+fn lines(output: &mpsc::Receiver<String>, texts: &[&str], timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    let mut missing: Vec<&str> = texts.to_vec();
+    while !missing.is_empty() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match output.recv_timeout(left) {
+            Ok(line) => missing.retain(|text| !line.contains(text)),
+            Err(_) => {
+                panic!("no lines containing {missing:?} within {timeout:?}; the output is above")
+            }
         }
     }
 }
@@ -294,6 +324,25 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     // A file the app is not compiled from, as content read at startup is.
     std::fs::write(site.join("notes.md"), "# Notes\n").expect("writing a content file");
     line(&lines, "sdo: restarted", CHANGE_TIMEOUT);
+
+    // A step's own input runs the step and republishes, and leaves the app.
+    std::fs::write(site.join("styles/extra.css"), "a { color: blue; }\n")
+        .expect("editing a step's input");
+    self::lines(
+        &lines,
+        &[
+            "sdo: step extra",
+            "sdo: republished the assets",
+            "sdo: nothing to restart",
+        ],
+        CHANGE_TIMEOUT,
+    );
+
+    // Sando.toml is read again.
+    let mut config = std::fs::read_to_string(site.join("Sando.toml")).expect("Sando.toml");
+    config.push_str("\n# edited\n");
+    std::fs::write(site.join("Sando.toml"), config).expect("editing Sando.toml");
+    line(&lines, "sdo: read Sando.toml again", CHANGE_TIMEOUT);
 
     // A document that is not HTML, opened in a tab, is framed.
     let (code, page) = get(addr, "/robots.txt", &[("sec-fetch-dest", "document")]);

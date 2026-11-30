@@ -5,13 +5,16 @@
 
 import { Idiomorph } from "/_sando/idiomorph.js";
 
-const meta = (name) =>
-  document.querySelector(`meta[name="${name}"]`)?.getAttribute("content");
+const meta = (name, doc = document) =>
+  doc.querySelector(`meta[name="${name}"]`)?.getAttribute("content");
 
-// The generation of the site this page shows.
+// The generation of the site this page shows, and a digest of the scripts it
+// was served with: a change to those reloads the page.
 let shown = meta("sando-generation");
-// sdo's own page, shown while no app runs, reloads rather than morphs.
-const statusPage = meta("sando-page") != null;
+let served = meta("sando-scripts");
+// sdo's own page: "down" while no app runs, "unanswered" when the app did
+// not answer this request.
+const statusPage = meta("sando-page");
 // A document that is not HTML is shown in a frame, which reloads.
 let frame = document.getElementById("sando-frame");
 
@@ -25,9 +28,8 @@ for (const type of ["input", "change", "toggle"]) {
 
 function onStatus(status) {
   overlay.show(status);
-  if (statusPage) {
-    // Shown while no app answered: reload once one does.
-    if (status.serving) setTimeout(() => location.reload(), status.generation === shown ? 1000 : 0);
+  if (statusPage === "down") {
+    if (status.serving) location.reload();
     return;
   }
   if (status.generation !== shown) refresh(status.generation);
@@ -95,8 +97,9 @@ async function update() {
   if (response.redirected || !type.startsWith("text/html")) return reload();
   const next = new DOMParser().parseFromString(await response.text(), "text/html");
   // The app stopped between the notice and the fetch; its failure is shown.
-  if (next.querySelector('meta[name="sando-page"]')) return;
-  if (scripts(document) !== scripts(next)) return reload();
+  if (meta("sando-page", next) != null) return;
+  const scripts = meta("sando-scripts", next);
+  if (scripts !== served) return reload();
   await swapStylesheets(next);
   Idiomorph.morph(document.documentElement, next.documentElement, {
     head: {
@@ -105,7 +108,8 @@ async function update() {
       shouldRemove: (element) => element.localName !== "script",
     },
     callbacks: {
-      beforeNodeRemoved: (node) => node !== overlay.host,
+      // A script that ran stays: scripts are compared above.
+      beforeNodeRemoved: (node) => node !== overlay.host && node.localName !== "script",
       beforeNodeMorphed: (old, fresh) =>
         !(ignoresMorph(old) && ignoresMorph(fresh)),
       beforeAttributeUpdated: (name, element) => !kept(name, element),
@@ -119,26 +123,22 @@ function reload() {
   return new Promise(() => {});
 }
 
-// What the scripts that run on the page are. A script cannot be swapped into
-// a running page, so a page whose scripts changed is reloaded.
-function scripts(doc) {
-  const runs = new Set(["", "module", "importmap", "text/javascript", "application/javascript"]);
-  return [...doc.querySelectorAll("script")]
-    .filter((script) => runs.has((script.getAttribute("type") ?? "").trim().toLowerCase()))
-    .map((script) => script.getAttribute("src") ?? script.textContent)
-    .join("\n");
-}
-
-// Loads each new stylesheet beside the one it replaces and removes the old
-// once the new has loaded, so the page is never unstyled in between.
+// Loads each new stylesheet in its place in the cascade, after the one
+// before it in the new render, and removes the old ones once the new have
+// loaded, so the page is never unstyled in between.
 async function swapStylesheets(next) {
   const selector = 'link[rel~="stylesheet"]';
   const current = [...document.head.querySelectorAll(selector)];
   const wantedLinks = [...next.head.querySelectorAll(selector)];
-  const have = new Set(current.map((link) => link.getAttribute("href")));
+  const byHref = new Map(current.map((link) => [link.getAttribute("href"), link]));
   const loads = [];
-  wantedLinks.forEach((link, index) => {
-    if (have.has(link.getAttribute("href"))) return;
+  let previous = null;
+  for (const link of wantedLinks) {
+    const existing = byHref.get(link.getAttribute("href"));
+    if (existing) {
+      previous = existing;
+      continue;
+    }
     const fresh = document.importNode(link, true);
     loads.push(
       new Promise((resolve) => {
@@ -147,10 +147,11 @@ async function swapStylesheets(next) {
         setTimeout(resolve, 3000);
       }),
     );
-    const beside = current[index];
-    if (beside) beside.after(fresh);
+    if (previous) previous.after(fresh);
+    else if (current[0]) current[0].before(fresh);
     else document.head.append(fresh);
-  });
+    previous = fresh;
+  }
   await Promise.all(loads);
   const keep = new Set(wantedLinks.map((link) => link.getAttribute("href")));
   for (const link of current) {
@@ -205,8 +206,8 @@ async function reframe() {
   frame = fresh;
 }
 
-// What sdo has to say over the page: a badge while a build runs, and the
-// error while one stands. It lives in a shadow root, so the page's styles
+// What sdo has to say over the page: a bar across the top and a badge while
+// a build runs, and the error while one stands. It lives in a shadow root, so the page's styles
 // cannot reach it, and is styled by a constructed stylesheet, which a
 // Content-Security-Policy's style-src does not govern.
 function createOverlay() {
@@ -216,11 +217,31 @@ function createOverlay() {
   sheet.replaceSync(`
     :host { all: initial; }
     [hidden] { display: none !important; }
+    .bar {
+      position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 2147483647;
+      overflow: hidden; pointer-events: none; background: rgba(56, 132, 255, 0.25);
+    }
+    .bar::after {
+      content: ""; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%;
+      background: #3884ff; animation: sweep 1.1s ease-in-out infinite;
+    }
+    @keyframes sweep { to { left: 100%; } }
     .badge {
-      position: fixed; right: 12px; bottom: 12px; z-index: 2147483647;
-      padding: 4px 10px; border-radius: 999px;
-      background: #1c1c1c; color: #e8e8e8; opacity: 0.9;
-      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      position: fixed; left: 12px; bottom: 12px; z-index: 2147483647;
+      display: flex; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: 999px; pointer-events: none;
+      background: #3884ff; color: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+      font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .spinner {
+      width: 10px; height: 10px; border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.4); border-top-color: #fff;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .bar::after { animation: none; left: 0; width: 100%; opacity: 0.6; }
+      .spinner { animation: none; }
     }
     .backdrop {
       position: fixed; inset: 0; z-index: 2147483647; overflow: auto;
@@ -241,7 +262,10 @@ function createOverlay() {
   `);
   root.adoptedStyleSheets = [sheet];
 
-  const badge = make("div", "badge", "Building…");
+  const bar = make("div", "bar");
+  const badge = make("div", "badge");
+  badge.append(make("span", "spinner"), make("span", null, "Rebuilding"));
+  badge.setAttribute("role", "status");
   const backdrop = make("div", "backdrop");
   const panel = make("div", "panel");
   const title = make("p", "title");
@@ -250,7 +274,7 @@ function createOverlay() {
   close.setAttribute("aria-label", "Dismiss");
   panel.append(close, title, detail);
   backdrop.append(panel);
-  root.append(badge, backdrop);
+  root.append(bar, badge, backdrop);
 
   let dismissed = null;
   close.addEventListener("click", () => {
@@ -262,7 +286,7 @@ function createOverlay() {
     host,
     show({ building, failure }) {
       if (!host.isConnected) document.documentElement.append(host);
-      badge.hidden = !building;
+      bar.hidden = badge.hidden = !building;
       if (!failure) {
         backdrop.hidden = true;
         dismissed = null;

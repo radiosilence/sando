@@ -423,3 +423,15 @@ fn ext_is_passed_through_and_read_by_the_app() {
         .expect("the table reads");
     assert_eq!(cv.source, "cv.typ");
 }
+
+#[test]
+fn a_step_declares_what_it_reads_with_a_dev_or_watch_command() {
+    let watching = "[app]\npackage = \"hello\"\n\n[[steps]]\nname = \"css\"\nwatch = \"tailwindcss --watch\"\non = [\"styles/**\"]\n";
+    let dir = site(watching, &[]);
+    load(dir.path()).expect("a watch step may name its inputs");
+
+    let neither = "[app]\npackage = \"hello\"\n\n[[steps]]\nname = \"css\"\nbuild = \"tailwindcss\"\non = [\"styles/**\"]\n";
+    let dir = site(neither, &[]);
+    let error = load(dir.path()).expect_err("`on` with only a build command is refused");
+    assert!(error.contains("steps[0].on"), "{error}");
+}

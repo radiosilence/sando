@@ -42,7 +42,10 @@ struct Status {
     /// Bumped by every change a page might show.
     count: u64,
     building: bool,
+    /// A build or the app failing, cleared by the next instance serving.
     failure: Option<Failure>,
+    /// Publishing the assets failing, cleared by the next publish.
+    assets: Option<Failure>,
 }
 
 /// What the proxy and the session share.
@@ -89,6 +92,7 @@ impl Shared {
         let failure = status
             .failure
             .as_ref()
+            .or(status.assets.as_ref())
             .map(|f| serde_json::json!({ "title": f.title, "detail": f.detail }));
         let data = serde_json::json!({
             "generation": format!("{}.{}", self.nonce, status.count),
@@ -129,6 +133,21 @@ impl Shared {
         self.update(|status| status.building = true);
     }
 
+    /// A build found nothing to start.
+    pub fn idle(&self) {
+        self.update(|status| status.building = false);
+    }
+
+    pub fn assets_failed(&self, failure: Failure) {
+        self.update(|status| status.assets = Some(failure));
+    }
+
+    pub fn assets_published(&self) {
+        if self.status().assets.is_some() {
+            self.update(|status| status.assets = None);
+        }
+    }
+
     /// What the app serves has changed: every page fetches itself again.
     pub fn changed(&self) {
         self.update(|status| status.count += 1);
@@ -152,7 +171,8 @@ impl Shared {
     }
 
     fn failing(&self) -> bool {
-        self.status().failure.is_some()
+        let status = self.status();
+        status.failure.is_some() || status.assets.is_some()
     }
 }
 
@@ -211,6 +231,18 @@ const HOP_BY_HOP: [&str; 8] = [
 ];
 
 fn strip_hop_by_hop(headers: &mut HeaderMap) {
+    // `Connection` names further headers that describe the connection.
+    let named: Vec<String> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|token| token.trim().to_ascii_lowercase())
+        .filter(|token| !token.is_empty())
+        .collect();
+    for name in named {
+        headers.remove(name.as_str());
+    }
     for name in HOP_BY_HOP {
         headers.remove(name);
     }
@@ -241,7 +273,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
                 "It failed to build or to start; the error is shown over this page and in the terminal. Saving a fix rebuilds it.",
             )
         };
-        return status_page(&shared, title, message);
+        return status_page(&shared, page::Status::Down, title, message);
     };
 
     // An upgrade (a WebSocket) keeps the headers that ask for it, and the
@@ -305,6 +337,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
                 None => {
                     return status_page(
                         &shared,
+                        page::Status::Unanswered,
                         "The app did not answer",
                         &format!("Forwarding to it failed: {error}"),
                     );
@@ -350,6 +383,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
             Err(error) => {
                 return status_page(
                     &shared,
+                    page::Status::Unanswered,
                     "The app did not answer",
                     &format!("Reading its response failed: {error}"),
                 );
@@ -399,14 +433,14 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     Response::from_parts(parts, Body::new(body))
 }
 
-fn status_page(shared: &Shared, title: &str, message: &str) -> Response {
+fn status_page(shared: &Shared, kind: page::Status, title: &str, message: &str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        page::status(title, message, &shared.generation()),
+        page::status(kind, title, message, &shared.generation()),
     )
         .into_response()
 }
