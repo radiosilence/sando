@@ -1,0 +1,1 @@
+- **Output in cargo's form.** Each line sdo writes is a verb and what it is about, green on a terminal, with `warning:` and `error:` for the rest; what a step or the app writes carries its name. Under `sdo dev`, cargo's own lines show for the first build and when a build fails.
