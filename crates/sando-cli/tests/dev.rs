@@ -344,6 +344,11 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     std::fs::write(site.join("Sando.toml"), config).expect("editing Sando.toml");
     line(&lines, "sdo: read Sando.toml again", CHANGE_TIMEOUT);
 
+    // The staging directory is still watched after it is restaged.
+    std::fs::write(site.join("styles/extra.css"), "a { color: green; }\n")
+        .expect("editing a step's input again");
+    line(&lines, "sdo: republished the assets", CHANGE_TIMEOUT);
+
     // A document that is not HTML, opened in a tab, is framed.
     let (code, page) = get(addr, "/robots.txt", &[("sec-fetch-dest", "document")]);
     assert_eq!(code, 200);

@@ -46,6 +46,9 @@ struct Status {
     failure: Option<Failure>,
     /// Publishing the assets failing, cleared by the next publish.
     assets: Option<Failure>,
+    /// Sando.toml not loading, cleared when it next does: until then sdo
+    /// goes on with the configuration it had.
+    config: Option<Failure>,
 }
 
 /// What the proxy and the session share.
@@ -90,8 +93,9 @@ impl Shared {
     fn event(&self) -> Event {
         let status = self.status();
         let failure = status
-            .failure
+            .config
             .as_ref()
+            .or(status.failure.as_ref())
             .or(status.assets.as_ref())
             .map(|f| serde_json::json!({ "title": f.title, "detail": f.detail }));
         let data = serde_json::json!({
@@ -142,6 +146,16 @@ impl Shared {
         self.update(|status| status.assets = Some(failure));
     }
 
+    pub fn config_failed(&self, failure: Failure) {
+        self.update(|status| status.config = Some(failure));
+    }
+
+    pub fn config_read(&self) {
+        if self.status().config.is_some() {
+            self.update(|status| status.config = None);
+        }
+    }
+
     pub fn assets_published(&self) {
         if self.status().assets.is_some() {
             self.update(|status| status.assets = None);
@@ -172,7 +186,7 @@ impl Shared {
 
     fn failing(&self) -> bool {
         let status = self.status();
-        status.failure.is_some() || status.assets.is_some()
+        status.failure.is_some() || status.assets.is_some() || status.config.is_some()
     }
 }
 
@@ -452,15 +466,9 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     Response::from_parts(parts, Body::new(body))
 }
 
-/// Whether enough of a body has arrived for [`page::is_document`] to answer:
-/// fourteen bytes past any byte order mark and leading whitespace, or a
-/// first byte that cannot open a document.
+/// Whether enough of a body has arrived for [`page::is_document`] to answer.
 fn decided(start: &[u8]) -> bool {
-    let start = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(start);
-    match start.iter().position(|b| !b.is_ascii_whitespace()) {
-        Some(at) => start[at] != b'<' || start.len() - at >= 14,
-        None => false,
-    }
+    page::classify(start).is_some()
 }
 
 fn unread(shared: &Shared, error: &hyper::Error) -> Response {
@@ -522,7 +530,7 @@ mod tests {
         assert!(!decided(b""));
         assert!(!decided(b"\n  <!doc"), "too little to tell");
         assert!(decided(b"\n  <!doctype html>"));
-        assert!(decided(b"<div id=\"feed\">"), "long enough to tell");
+        assert!(decided(b"<div id=\"feed\">"), "a fragment");
         assert!(decided(b"data"), "not markup at all");
     }
 

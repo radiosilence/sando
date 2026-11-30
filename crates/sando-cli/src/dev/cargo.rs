@@ -173,19 +173,30 @@ async fn run(
         .map(|stderr| tokio::spawn(pass_on(stderr)));
     let mut tail = Vec::new();
     if let Some(stdout) = child.stdout.take() {
-        let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(text)) = lines.next_line().await {
+        // Read as bytes, so a line that is not UTF-8 is shown as best it can
+        // be rather than ending the reading, which would leave the command
+        // blocked on a full pipe.
+        let mut reader = BufReader::new(stdout);
+        let mut raw = Vec::new();
+        loop {
+            raw.clear();
+            match reader.read_until(b'\n', &mut raw).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let text = String::from_utf8_lossy(&raw);
+            let text = text.trim_end_matches(['\n', '\r']);
             match messages.as_mut() {
                 Some(messages) => {
-                    messages(&text);
+                    messages(text);
                     // cargo's messages are JSON; anything else is for a person.
                     if !text.starts_with('{') {
-                        tail.push(plain(&text));
+                        tail.push(plain(text));
                     }
                 }
                 None => {
                     let _ = writeln!(std::io::stderr().lock(), "{text}");
-                    tail.push(plain(&text));
+                    tail.push(plain(text));
                 }
             }
         }

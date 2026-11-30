@@ -10,17 +10,36 @@ pub const CLIENT: &str = "/_sando/client.js";
 /// where the script goes: a fragment (a Datastar patch, an htmx swap) is
 /// placed into a page that already has it.
 pub fn is_document(body: &[u8]) -> bool {
-    let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
-    let start = body
-        .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .unwrap_or(body.len());
-    let head: Vec<u8> = body[start..]
-        .iter()
-        .take(14)
-        .map(u8::to_ascii_lowercase)
-        .collect();
-    head.starts_with(b"<!doctype html") || head.starts_with(b"<html")
+    classify(body) == Some(true)
+}
+
+/// Whether the start of a body is a whole document, or `None` while too
+/// little of it has arrived to say. A byte order mark, whitespace, comments
+/// and an XML prolog may come before the doctype or `<html>`.
+pub fn classify(start: &[u8]) -> Option<bool> {
+    let mut rest = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(start);
+    loop {
+        let at = rest.iter().position(|b| !b.is_ascii_whitespace())?;
+        rest = &rest[at..];
+        let close: &[u8] = if rest.starts_with(b"<!--") {
+            b"-->"
+        } else if rest.starts_with(b"<?") {
+            b"?>"
+        } else {
+            break;
+        };
+        let end = rest.windows(close.len()).position(|w| w == close)?;
+        rest = &rest[end + close.len()..];
+    }
+    let lower: Vec<u8> = rest.iter().take(14).map(u8::to_ascii_lowercase).collect();
+    let opens = [&b"<!doctype html"[..], &b"<html"[..]];
+    if opens.iter().any(|open| lower.starts_with(open)) {
+        return Some(true);
+    }
+    if opens.iter().any(|open| open.starts_with(&lower)) {
+        return None;
+    }
+    Some(false)
 }
 
 /// The tags every page carries: the generation of the app that rendered it,
@@ -124,18 +143,39 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
 /// of its body, or at its start.
 pub fn inject(html: &str, generation: &str, from_form: bool) -> String {
     let lower = html.to_ascii_lowercase();
-    let at = lower
-        .find("</head")
-        .or_else(|| {
-            let body = lower.find("<body")?;
-            Some(body + lower[body..].find('>')? + 1)
-        })
+    // Before the doctype would put the page in quirks mode, so failing a
+    // head or a body the tags follow `<html>`, or the doctype.
+    let at = tag(&lower, "</head")
+        .or_else(|| after(&lower, "<body"))
+        .or_else(|| after(&lower, "<html"))
+        .or_else(|| after(&lower, "<!doctype"))
         .unwrap_or(0);
     let mut out = String::with_capacity(html.len() + 220);
     out.push_str(&html[..at]);
     out.push_str(&tags(generation, scripts(html), from_form));
     out.push_str(&html[at..]);
     out
+}
+
+/// Where the tag `name` (lower case, with its `<`) starts in `lower`: its
+/// name followed by whitespace, `>` or `/`, so `</head` is not `</header`.
+fn tag(lower: &str, name: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(name) {
+        let at = from + found;
+        let next = lower[at + name.len()..].chars().next();
+        if next.is_none_or(|c| c.is_ascii_whitespace() || c == '>' || c == '/') {
+            return Some(at);
+        }
+        from = at + name.len();
+    }
+    None
+}
+
+/// Just past the end of the tag `name` starts.
+fn after(lower: &str, name: &str) -> Option<usize> {
+    let at = tag(lower, name)?;
+    Some(at + lower[at..].find('>')? + 1)
 }
 
 /// The prefix under which the proxy answers with the app's response as it
@@ -225,8 +265,27 @@ mod tests {
         assert!(is_document(b"<!doctype html><html></html>"));
         assert!(is_document(b"\xef\xbb\xbf\n  <!DOCTYPE HTML>"));
         assert!(is_document(b"<html lang=\"en\">"));
+        assert!(is_document(b"<!-- made by blit -->\n<!doctype html>"));
+        assert!(is_document(b"<?xml version=\"1.0\"?><html>"));
         assert!(!is_document(b"<div id=\"feed\">a patch</div>"));
         assert!(!is_document(b""));
+        assert_eq!(classify(b"<!-- unclosed"), None, "too little to tell");
+        assert_eq!(classify(b"\n<!doc"), None, "too little to tell");
+        assert_eq!(classify(b"<div"), Some(false));
+    }
+
+    #[test]
+    fn without_a_head_or_body_the_tags_follow_the_doctype() {
+        let page = inject("<!doctype html><title>x</title><p>hi", "g1", false);
+        assert!(
+            page.starts_with("<!doctype html><meta name=\"sando-generation\""),
+            "{page}"
+        );
+        let page = inject("<!doctype html><header>h</header><p>hi", "g1", false);
+        assert!(
+            page.starts_with("<!doctype html><meta"),
+            "a header is not the head: {page}"
+        );
     }
 
     #[test]

@@ -93,10 +93,11 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         groups: instance::Groups::default(),
         step_groups: instance::Groups::default(),
         watching,
+        changes,
     };
     let outcome = tokio::select! {
         served = server.into_future() => served.context("serving").map(|()| Signal::SIGTERM),
-        done = session.run(changes) => done,
+        done = session.run() => done,
     };
     // The signal that ended the session is the first the app gets, as under
     // `sdo serve`; one that ended for another reason is asked to stop.
@@ -155,6 +156,8 @@ struct Metadata {
 #[derive(Deserialize)]
 struct MetadataPackage {
     name: String,
+    /// Where a package comes from; none for one on disk.
+    source: Option<String>,
     manifest_path: PathBuf,
     #[serde(default)]
     dependencies: Vec<MetadataDependency>,
@@ -166,6 +169,32 @@ struct MetadataDependency {
     path: Option<PathBuf>,
     /// `dev`, `build`, or none for a normal dependency.
     kind: Option<String>,
+}
+
+/// The package graph: every package, path dependencies outside the workspace
+/// and theirs included, which takes resolving it from the lockfile without
+/// the network; or, when that cannot be done, the workspace's packages.
+async fn metadata(root: &Path) -> anyhow::Result<Metadata> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    for args in [
+        &["metadata", "--format-version", "1", "--offline"][..],
+        &["metadata", "--format-version", "1", "--no-deps"][..],
+    ] {
+        let output = tokio::process::Command::new(&cargo)
+            .args(args)
+            .current_dir(root)
+            .stderr(Stdio::null())
+            .output()
+            .await
+            .context("running cargo metadata")?;
+        if output.status.success() {
+            return serde_json::from_slice(&output.stdout).context("reading cargo metadata");
+        }
+    }
+    bail!(
+        "cargo metadata failed; run it in {} to see why",
+        root.display()
+    )
 }
 
 /// The parts of `askama.toml` that decide where templates are and whether
@@ -205,20 +234,7 @@ impl Layout {
         let mut watch = root.clone();
         let app = match &project.launch {
             Launch::Cargo { package, .. } => {
-                let output = tokio::process::Command::new(
-                    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-                )
-                .args(["metadata", "--format-version", "1", "--no-deps"])
-                .current_dir(&root)
-                .stderr(Stdio::inherit())
-                .output()
-                .await
-                .context("running cargo metadata")?;
-                if !output.status.success() {
-                    bail!("cargo metadata failed ({})", output.status);
-                }
-                let metadata: Metadata =
-                    serde_json::from_slice(&output.stdout).context("reading cargo metadata")?;
+                let metadata = metadata(&root).await?;
                 let workspace = canonical(&metadata.workspace_root)?;
                 files.push(workspace.join("Cargo.toml"));
                 files.push(workspace.join("Cargo.lock"));
@@ -240,7 +256,7 @@ impl Layout {
                 let start = metadata
                     .packages
                     .iter()
-                    .find(|p| p.name == *package)
+                    .find(|p| p.name == *package && p.source.is_none())
                     .and_then(dir)
                     .with_context(|| format!("cargo metadata lists no package {package}"))?;
                 let mut app = vec![start.clone()];
@@ -428,13 +444,12 @@ struct Session {
     step_groups: instance::Groups,
     /// The steps' `watch` commands.
     watching: Watching,
+    /// The watcher's batches of changed paths.
+    changes: mpsc::UnboundedReceiver<Vec<PathBuf>>,
 }
 
 impl Session {
-    async fn run(
-        &mut self,
-        mut changes: mpsc::UnboundedReceiver<Vec<PathBuf>>,
-    ) -> anyhow::Result<Signal> {
+    async fn run(&mut self) -> anyhow::Result<Signal> {
         let mut interrupt = signal(SignalKind::interrupt()).context("handling SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;
         let mut hangup = signal(SignalKind::hangup()).context("handling SIGHUP")?;
@@ -455,7 +470,7 @@ impl Session {
                 }
             };
             tokio::select! {
-                batch = changes.recv() => match batch {
+                batch = self.changes.recv() => match batch {
                     Some(paths) => self.changed(&paths, &jobs),
                     None => bail!("the file watcher stopped"),
                 },
@@ -505,14 +520,27 @@ impl Session {
             Ok(watching) => self.watching = watching,
             Err(error) => self.misconfigured(format!("{error:#}")),
         }
+        if (&layout.roots, &layout.staging, &layout.excluded)
+            != (
+                &self.layout.roots,
+                &self.layout.staging,
+                &self.layout.excluded,
+            )
+        {
+            match watch::spawn(&layout.roots, &layout.staging, layout.excluded.clone()) {
+                Ok(changes) => self.changes = changes,
+                Err(error) => self.misconfigured(format!("{error:#}")),
+            }
+        }
         self.project = project;
         self.layout = layout;
+        self.shared.config_read();
         eprintln!("sdo: read Sando.toml again");
     }
 
     fn misconfigured(&self, title: String) {
         eprintln!("sdo: {title}");
-        self.shared.failed(Failure {
+        self.shared.config_failed(Failure {
             title,
             detail: String::new(),
         });

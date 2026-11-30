@@ -44,13 +44,23 @@ pub fn options(project: &Project) -> Options<'_> {
 }
 
 /// Empties `staging`, copies `[assets].dir` into it and runs each step's
-/// `build` command there.
+/// `build` command there. The directory itself is kept, so a watch on it
+/// (`sdo dev`'s, a step's) still sees what is written there afterwards.
 pub fn stage(project: &Project, staging: &Path) -> anyhow::Result<()> {
-    if staging.exists() {
-        std::fs::remove_dir_all(staging)
-            .with_context(|| format!("clearing {}", staging.display()))?;
-    }
     std::fs::create_dir_all(staging).with_context(|| format!("creating {}", staging.display()))?;
+    let entries =
+        std::fs::read_dir(staging).with_context(|| format!("reading {}", staging.display()))?;
+    for entry in entries {
+        let path = entry
+            .with_context(|| format!("reading {}", staging.display()))?
+            .path();
+        let removed = if path.is_dir() && !path.is_symlink() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.with_context(|| format!("clearing {}", path.display()))?;
+    }
 
     if let Some(assets) = &project.config.assets {
         copy_dir(&project.root.join(&assets.dir), staging)?;
@@ -101,6 +111,11 @@ pub fn sync(source: &Path, staging: &Path, changed: &Path) -> anyhow::Result<()>
     };
     let target = staging.join(relative);
     if changed.is_dir() {
+        // Replaced whole, so a file the new directory lacks goes with it.
+        if target.is_dir() && target != staging {
+            std::fs::remove_dir_all(&target)
+                .with_context(|| format!("clearing {}", target.display()))?;
+        }
         std::fs::create_dir_all(&target)
             .with_context(|| format!("creating {}", target.display()))?;
         return copy_dir(changed, &target);

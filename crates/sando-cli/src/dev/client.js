@@ -23,11 +23,29 @@ let frame = document.getElementById("sando-frame");
 
 const overlay = createOverlay();
 
-// What a person has changed in a form, which a fresh render cannot know.
+// What a person has changed in a form, which a fresh render cannot know. A
+// radio group counts as one: choosing one radio unchecks the others, which
+// receive no event.
 const touched = new WeakSet();
+const radioGroups = new WeakMap();
 for (const type of ["input", "change", "toggle"]) {
-  document.addEventListener(type, (event) => touched.add(event.target), true);
+  document.addEventListener(
+    type,
+    ({ target }) => {
+      touched.add(target);
+      if (target instanceof HTMLInputElement && target.type === "radio" && target.name) {
+        const owner = target.form ?? document;
+        if (!radioGroups.has(owner)) radioGroups.set(owner, new Set());
+        radioGroups.get(owner).add(target.name);
+      }
+    },
+    true,
+  );
 }
+const radioTouched = (element) =>
+  element instanceof HTMLInputElement &&
+  element.type === "radio" &&
+  !!radioGroups.get(element.form ?? document)?.has(element.name);
 
 function onStatus(status) {
   overlay.show(status);
@@ -183,7 +201,10 @@ function kept(name, element) {
     case "checked":
     case "selected":
       return (
-        (element.type !== "hidden" && control !== null && touched.has(control)) || !!bound
+        (element.type !== "hidden" &&
+          control !== null &&
+          (touched.has(control) || radioTouched(control))) ||
+        !!bound
       );
     case "open":
       return element instanceof HTMLDialogElement || touched.has(element);
