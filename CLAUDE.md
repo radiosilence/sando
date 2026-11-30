@@ -48,7 +48,8 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **Whether to rebuild or restart is cargo's answer.** Every change in a workspace package goes to `cargo build`; when it compiled nothing, the app is restarted from the same binary, so `sdo dev` needs no list of the files an app reads.
 - **A literal template patch is only a preview.** It is applied to documents the running app renders and replaced by the rebuilt app's own render. A tag change, a short literal that repeats, or a custom askama syntax waits for the rebuild instead.
 - **`/_sando/` is the proxy's.** The client, its event stream and the frame for non-HTML documents live there, never in the app, so they survive restarts and `sdo build`, which crawls the app directly, never sees them.
-- **The proxy injects only into whole documents**, never into a response to a Datastar request or a fragment, and passes event streams through unbuffered.
+- **The proxy injects only into whole documents**, never into a response to a Datastar request or a fragment, and passes event streams and upgraded connections through unbuffered.
+- **A page's morph keeps only what a person changed.** Fields typed into, ticked or chosen, details opened, dialogs and values Datastar binds are kept; everything else, hidden fields above all, takes the fresh render.
 
 ## Where things live
 

@@ -17,11 +17,52 @@ let frame = document.getElementById("sando-frame");
 
 const overlay = createOverlay();
 
-new EventSource("/_sando/events").addEventListener("status", (event) => {
-  const status = JSON.parse(event.data);
+// What a person has changed in a form, which a fresh render cannot know.
+const touched = new WeakSet();
+for (const type of ["input", "change", "toggle"]) {
+  document.addEventListener(type, (event) => touched.add(event.target), true);
+}
+
+function onStatus(status) {
   overlay.show(status);
+  if (statusPage) {
+    // Shown while no app answered: reload once one does.
+    if (status.serving) setTimeout(() => location.reload(), status.generation === shown ? 1000 : 0);
+    return;
+  }
   if (status.generation !== shown) refresh(status.generation);
+}
+
+// One tab holds the event stream and passes what it hears to the others,
+// since a browser allows six connections to a host over HTTP/1.1 and each
+// stream holds one. When that tab closes, the lock passes to another.
+const channel = new BroadcastChannel("sando");
+let latest = null;
+channel.addEventListener("message", ({ data }) => {
+  if (data.status) onStatus(data.status);
+  if (data.ask && latest) channel.postMessage({ status: latest });
 });
+function listen(share) {
+  const events = new EventSource("/_sando/events");
+  events.addEventListener("status", (event) => {
+    latest = JSON.parse(event.data);
+    if (share) channel.postMessage({ status: latest });
+    onStatus(latest);
+  });
+}
+// Locks exist only in a secure context, which loopback is and an address on
+// the network is not; there each tab listens for itself.
+if (navigator.locks) {
+  navigator.locks.request("sando-events", () => {
+    listen(true);
+    // Held for as long as this tab lives.
+    return new Promise(() => {});
+  });
+  // A tab that does not hold the stream asks for the state as it stands.
+  channel.postMessage({ ask: true });
+} else {
+  listen(false);
+}
 
 let wanted = null;
 let running = false;
@@ -123,24 +164,24 @@ function ignoresMorph(node) {
 }
 
 // State a person has given the page, which a fresh render cannot know: what
-// they typed, ticked and chose, and what they opened; and the attributes an
-// element asks Datastar to keep.
+// they typed, ticked, chose and opened; a value Datastar binds to a signal;
+// and the attributes an element asks Datastar to keep. A field nobody has
+// touched, a hidden one above all (a token, an id), takes the new render's
+// value.
 function kept(name, element) {
   const preserved = (element.getAttribute("data-preserve-attr") ?? "").split(/\s+/);
   if (preserved.includes(name)) return true;
+  const control = element instanceof HTMLOptionElement ? element.closest("select") : element;
+  const bound = control?.getAttributeNames().some((attribute) => attribute.startsWith("data-bind"));
   switch (name) {
     case "value":
-      return (
-        element instanceof HTMLInputElement ||
-        element instanceof HTMLTextAreaElement ||
-        element instanceof HTMLSelectElement
-      );
     case "checked":
-      return element instanceof HTMLInputElement;
     case "selected":
-      return element instanceof HTMLOptionElement;
+      return (
+        (element.type !== "hidden" && control !== null && touched.has(control)) || !!bound
+      );
     case "open":
-      return element instanceof HTMLDetailsElement || element instanceof HTMLDialogElement;
+      return element instanceof HTMLDialogElement || touched.has(element);
     default:
       return false;
   }

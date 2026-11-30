@@ -60,15 +60,37 @@ pub fn diff(old: &str, new: &str) -> Option<Vec<Patch>> {
 
 /// `html` with each patch applied where it can be placed: a literal that
 /// occurs once, or one long enough that its repeats are the same literal.
+/// Every patch is placed against the page as rendered, so one patch never
+/// rewrites what another put there; where two would overlap, the first
+/// found wins.
 pub fn apply<'a>(html: &'a str, patches: &[Patch]) -> Cow<'a, str> {
-    let mut out = Cow::Borrowed(html);
+    let mut places: Vec<(usize, usize, &str)> = Vec::new();
     for patch in patches {
-        let count = out.matches(patch.old.as_str()).count();
-        if count == 1 || (count > 1 && patch.old.len() >= DISTINCT) {
-            out = Cow::Owned(out.replace(patch.old.as_str(), &patch.new));
+        let found: Vec<_> = html.match_indices(patch.old.as_str()).collect();
+        if found.len() == 1 || (found.len() > 1 && patch.old.len() >= DISTINCT) {
+            places.extend(
+                found
+                    .into_iter()
+                    .map(|(at, old)| (at, at + old.len(), patch.new.as_str())),
+            );
         }
     }
-    out
+    if places.is_empty() {
+        return Cow::Borrowed(html);
+    }
+    places.sort_by_key(|&(start, end, _)| (start, end));
+    let mut out = String::with_capacity(html.len());
+    let mut last = 0;
+    for (start, end, new) in places {
+        if start < last {
+            continue;
+        }
+        out.push_str(&html[last..start]);
+        out.push_str(new);
+        last = end;
+    }
+    out.push_str(&html[last..]);
+    Cow::Owned(out)
 }
 
 /// The template split at askama's default delimiters into literals and tags,
@@ -202,6 +224,25 @@ mod tests {
             "<li>a</li><li>b</li><h1>Heading</h1>"
         );
         assert_eq!(apply(html, &[patch("<li>", "<li class=\"x\">")]), html);
+    }
+
+    #[test]
+    fn one_patch_never_rewrites_what_another_put_there() {
+        let patch = |old: &str, new: &str| Patch {
+            old: old.to_owned(),
+            new: new.to_owned(),
+        };
+        let html = "<h2>Intro</h2><h2>About</h2>";
+        assert_eq!(
+            apply(
+                html,
+                &[
+                    patch("<h2>Intro</h2>", "<h2>About</h2>"),
+                    patch("<h2>About</h2>", "<h2>Team</h2>"),
+                ]
+            ),
+            "<h2>About</h2><h2>Team</h2>"
+        );
     }
 
     #[test]

@@ -63,19 +63,44 @@ pub fn spawn(
                     Ok(None) | Err(_) => break,
                 }
             }
-            let mut created = Vec::new();
-            for path in &paths {
-                if path.is_dir() && !watched.contains(path) && !rules.ignored(path, true) {
-                    rules.walk(path, &mut created);
+            let mut found = Vec::new();
+            let mut changed = Vec::new();
+            for path in paths {
+                if path.is_dir() {
+                    if rules.ignored(&path, true) {
+                        continue;
+                    }
+                    // Watched afresh even if it was before: a directory
+                    // removed and made again (a branch switched and back) is
+                    // a new directory to inotify, which dropped the old watch.
+                    rules.walk(&path, &mut found);
+                } else if watched.contains(&path) {
+                    let gone: Vec<_> = watched
+                        .iter()
+                        .filter(|dir| dir.starts_with(&path))
+                        .cloned()
+                        .collect();
+                    for dir in gone {
+                        watched.remove(&dir);
+                        let _ = watcher.unwatch(&dir);
+                    }
+                    if rules.ignored(&path, true) {
+                        continue;
+                    }
+                } else if path.exists() {
+                    if rules.ignored(&path, false) {
+                        continue;
+                    }
+                // Gone, so whether it was a directory is unknown: either way
+                // an ignore rule matches it, it is not a change.
+                } else if rules.ignored(&path, false) || rules.ignored(&path, true) {
+                    continue;
                 }
+                changed.push(path);
             }
-            if let Err(error) = add(&mut watcher, &mut watched, created) {
+            if let Err(error) = add(&mut watcher, &mut watched, found) {
                 eprintln!("sdo: {error:#}");
             }
-            let changed: Vec<_> = paths
-                .into_iter()
-                .filter(|path| !rules.ignored(path, path.is_dir()))
-                .collect();
             if !changed.is_empty() && batches.send(changed).is_err() {
                 break;
             }
@@ -89,13 +114,10 @@ fn add(
     watched: &mut HashSet<PathBuf>,
     dirs: Vec<PathBuf>,
 ) -> anyhow::Result<()> {
-    let dirs: Vec<_> = dirs
-        .into_iter()
-        .filter(|d| watched.insert(d.clone()))
-        .collect();
     if dirs.is_empty() {
         return Ok(());
     }
+    watched.extend(dirs.iter().cloned());
     watcher
         .update_paths(dirs.into_iter().map(PathOp::watch_non_recursive).collect())
         .map_err(|error| anyhow::anyhow!("watching {error:?}"))

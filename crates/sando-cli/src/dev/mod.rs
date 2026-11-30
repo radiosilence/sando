@@ -66,23 +66,12 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     };
     let project = Arc::new(project);
     let layout = Arc::new(Layout::read(&project).await?);
-
-    tokio::task::spawn_blocking({
-        let (project, layout) = (Arc::clone(&project), Arc::clone(&layout));
-        move || -> anyhow::Result<()> {
-            assets::stage(&project, &layout.staging)?;
-            if layout.public.exists() {
-                std::fs::remove_dir_all(&layout.public)
-                    .with_context(|| format!("clearing {}", layout.public.display()))?;
-            }
-            republish(&layout.staging, &layout.public, assets::options(&project))?;
-            Ok(())
-        }
-    })
-    .await
-    .context("publishing the assets")??;
-
-    let mut steps = Watching::start(&project, &layout)?;
+    if layout.public.exists() {
+        std::fs::remove_dir_all(&layout.public)
+            .with_context(|| format!("clearing {}", layout.public.display()))?;
+    }
+    prepare(&project, &layout).await?;
+    let watching = Watching::start(&project, &layout)?;
     let changes = watch::spawn(&layout.watch, &layout.staging, layout.excluded.clone())?;
     let shared = Arc::new(Shared::new());
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
@@ -97,22 +86,38 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         basis: None,
         dirty: true,
         busy: false,
+        reload: false,
         running: HashSet::new(),
         pending: HashSet::new(),
         groups: instance::Groups::default(),
+        watching,
     };
     let outcome = tokio::select! {
         served = server.into_future() => served.context("serving"),
         done = session.run(changes) => done,
     };
     session.shutdown().await;
-    steps.stop();
     outcome.map(|()| ExitCode::SUCCESS)
+}
+
+/// Stages the assets, running each step's `build` command, and publishes
+/// them, as at the start of a session or after `Sando.toml` changes.
+async fn prepare(project: &Arc<Project>, layout: &Arc<Layout>) -> anyhow::Result<()> {
+    let (project, layout) = (Arc::clone(project), Arc::clone(layout));
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        assets::stage(&project, &layout.staging)?;
+        republish(&layout.staging, &layout.public, assets::options(&project))?;
+        Ok(())
+    })
+    .await
+    .context("publishing the assets")?
 }
 
 /// Where the site's files are, and what a change to each means.
 struct Layout {
     root: PathBuf,
+    /// `Sando.toml`, which sdo reads again when it changes.
+    config: PathBuf,
     /// What is watched: the site, or the cargo workspace around it, whose
     /// other packages it may depend on by path.
     watch: PathBuf,
@@ -216,10 +221,11 @@ impl Layout {
             }
             Launch::Command { .. } => vec![root.clone()],
         };
-        let files = files
+        let files: Vec<_> = files
             .iter()
             .map(|f| canonical(f).unwrap_or_else(|_| f.clone()))
             .collect();
+        let config = files[0].clone();
 
         let mut templates = Vec::new();
         let mut custom_syntax = false;
@@ -257,6 +263,7 @@ impl Layout {
 
         Ok(Self {
             root,
+            config,
             watch,
             assets,
             staging,
@@ -349,11 +356,15 @@ struct Session {
     dirty: bool,
     /// Whether a build or a start is under way.
     busy: bool,
+    /// Whether `Sando.toml` changed and is to be read again.
+    reload: bool,
     /// Steps running, and those changed again meanwhile.
     running: HashSet<usize>,
     pending: HashSet<usize>,
     /// Every instance's process group not yet stopped, for shutdown.
     groups: instance::Groups,
+    /// The steps' `watch` commands.
+    watching: Watching,
 }
 
 impl Session {
@@ -392,7 +403,48 @@ impl Session {
                 _ = hangup.recv() => return Ok(()),
                 _ = quit.recv() => return Ok(()),
             }
+            if self.reload {
+                self.reload = false;
+                self.reread().await;
+            }
         }
+    }
+
+    /// Reads `Sando.toml` again and starts what it describes afresh: the
+    /// layout, the staged and published assets, and the steps' `watch`
+    /// commands. The app is rebuilt anyway, since its build script reads the
+    /// file. A configuration that does not load is shown as a failure, and
+    /// the last good one stays in use.
+    async fn reread(&mut self) {
+        let project = match Project::load(&self.project.file) {
+            Ok(project) => Arc::new(project),
+            Err(error) => {
+                return self.misconfigured(format!("{error}"));
+            }
+        };
+        let layout = match Layout::read(&project).await {
+            Ok(layout) => Arc::new(layout),
+            Err(error) => return self.misconfigured(format!("{error:#}")),
+        };
+        self.watching.stop();
+        if let Err(error) = prepare(&project, &layout).await {
+            self.misconfigured(format!("{error:#}"));
+        }
+        match Watching::start(&project, &layout) {
+            Ok(watching) => self.watching = watching,
+            Err(error) => self.misconfigured(format!("{error:#}")),
+        }
+        self.project = project;
+        self.layout = layout;
+        eprintln!("sdo: read Sando.toml again");
+    }
+
+    fn misconfigured(&self, title: String) {
+        eprintln!("sdo: {title}");
+        self.shared.failed(Failure {
+            title,
+            detail: String::new(),
+        });
     }
 
     fn build(&mut self, jobs: &mpsc::UnboundedSender<Done>) {
@@ -503,6 +555,16 @@ impl Session {
         let mut template = false;
         let mut steps = BTreeSet::new();
         for path in paths {
+            if let Ok(relative) = path.strip_prefix(&layout.root) {
+                for (index, globs) in &layout.steps {
+                    if globs.is_match(relative) {
+                        steps.insert(*index);
+                    }
+                }
+            }
+            if *path == layout.config {
+                self.reload = true;
+            }
             if path.starts_with(&layout.staging) {
                 publish = true;
                 continue;
@@ -515,13 +577,6 @@ impl Session {
                 }
                 publish = true;
                 continue;
-            }
-            if let Ok(relative) = path.strip_prefix(&layout.root) {
-                for (index, globs) in &layout.steps {
-                    if globs.is_match(relative) {
-                        steps.insert(*index);
-                    }
-                }
             }
             if layout.is_app(path) {
                 app.push(path);
@@ -625,6 +680,7 @@ impl Session {
     }
 
     async fn shutdown(&mut self) {
+        self.watching.stop();
         if let Some(instance) = self.current.take() {
             instance.stop().await;
         }

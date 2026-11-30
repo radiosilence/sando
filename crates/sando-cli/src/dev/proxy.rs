@@ -24,7 +24,7 @@ use http::{Method, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::sync::broadcast;
 
 use super::literal::{self, Patch};
@@ -94,6 +94,7 @@ impl Shared {
             "generation": format!("{}.{}", self.nonce, status.count),
             "building": status.building,
             "failure": failure,
+            "serving": self.upstream().is_some(),
         });
         Event::default().event("status").data(data.to_string())
     }
@@ -243,11 +244,17 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         return status_page(&shared, title, message);
     };
 
-    let Ok(uri) = format!("http://{upstream}{target}").parse::<Uri>() else {
-        return StatusCode::BAD_REQUEST.into_response();
+    // An upgrade (a WebSocket) keeps the headers that ask for it, and the
+    // connection is joined to the app's once both sides have switched.
+    let upgrade = parts.headers.contains_key(header::UPGRADE);
+    let downstream = if upgrade {
+        parts.extensions.remove::<hyper::upgrade::OnUpgrade>()
+    } else {
+        None
     };
-    parts.uri = uri;
-    strip_hop_by_hop(&mut parts.headers);
+    if !upgrade {
+        strip_hop_by_hop(&mut parts.headers);
+    }
     // Uncompressed, so a document can be patched and the client injected.
     parts.headers.insert(
         header::ACCEPT_ENCODING,
@@ -260,21 +267,65 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
             .headers
             .get("sec-fetch-dest")
             .is_some_and(|dest| dest == "document");
+    // A request with no body can be sent again, to the instance that has
+    // replaced the one it reached as that one was stopped.
+    let resendable = matches!(parts.method, Method::GET | Method::HEAD)
+        && !parts.headers.contains_key(header::CONTENT_LENGTH)
+        && !parts.headers.contains_key(header::TRANSFER_ENCODING)
+        && !upgrade;
+    let again = resendable.then(|| (parts.method.clone(), parts.headers.clone()));
 
-    let response = match shared
+    let Ok(uri) = format!("http://{upstream}{target}").parse::<Uri>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    parts.uri = uri;
+    let mut response = match shared
         .client
         .request(Request::from_parts(parts, body))
         .await
     {
         Ok(response) => response,
         Err(error) => {
-            return status_page(
-                &shared,
-                "The app did not answer",
-                &format!("Forwarding to it failed: {error}"),
-            );
+            let retry = again.zip(shared.upstream().filter(|now| *now != upstream));
+            let resent = match retry {
+                Some(((method, headers), now)) => {
+                    let mut request = Request::new(Body::empty());
+                    *request.method_mut() = method;
+                    *request.headers_mut() = headers;
+                    match format!("http://{now}{target}").parse::<Uri>() {
+                        Ok(uri) => *request.uri_mut() = uri,
+                        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+                    }
+                    shared.client.request(request).await.ok()
+                }
+                None => None,
+            };
+            match resent {
+                Some(response) => response,
+                None => {
+                    return status_page(
+                        &shared,
+                        "The app did not answer",
+                        &format!("Forwarding to it failed: {error}"),
+                    );
+                }
+            }
         }
     };
+    if let Some(downstream) = downstream
+        && response.status() == StatusCode::SWITCHING_PROTOCOLS
+    {
+        let upstream = hyper::upgrade::on(&mut response);
+        tokio::spawn(async move {
+            if let (Ok(downstream), Ok(upstream)) = (downstream.await, upstream.await) {
+                let (mut downstream, mut upstream) =
+                    (TokioIo::new(downstream), TokioIo::new(upstream));
+                let _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await;
+            }
+        });
+        let (parts, _) = response.into_parts();
+        return Response::from_parts(parts, Body::empty());
+    }
     let (mut parts, body) = response.into_parts();
     strip_hop_by_hop(&mut parts.headers);
 
@@ -358,4 +409,72 @@ fn status_page(shared: &Shared, title: &str, message: &str) -> Response {
         page::status(title, message, &shared.generation()),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+
+    /// An app that switches any request to a protocol that echoes five bytes.
+    async fn echoing_app() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding the app");
+        let addr = listener.local_addr().expect("the app's address");
+        let app = Router::new().fallback(|mut request: Request| async move {
+            let switched = hyper::upgrade::on(&mut request);
+            tokio::spawn(async move {
+                if let Ok(io) = switched.await {
+                    let mut io = TokioIo::new(io);
+                    let mut bytes = [0; 5];
+                    if io.read_exact(&mut bytes).await.is_ok() {
+                        let _ = io.write_all(&bytes).await;
+                    }
+                }
+            });
+            (
+                StatusCode::SWITCHING_PROTOCOLS,
+                [(header::CONNECTION, "upgrade"), (header::UPGRADE, "echo")],
+            )
+                .into_response()
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        addr
+    }
+
+    #[tokio::test]
+    async fn an_upgrade_is_joined_to_the_apps_connection() {
+        let shared = Arc::new(Shared::new());
+        shared.set_upstream(Some(echoing_app().await));
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binding the proxy");
+        let proxy = listener.local_addr().expect("the proxy's address");
+        tokio::spawn(async move { axum::serve(listener, router(shared)).await });
+
+        let mut stream = TcpStream::connect(proxy).await.expect("connecting");
+        stream
+            .write_all(
+                b"GET /ws HTTP/1.1\r\nHost: x\r\nConnection: upgrade\r\nUpgrade: echo\r\n\r\n",
+            )
+            .await
+            .expect("asking to upgrade");
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0; 1];
+            stream
+                .read_exact(&mut byte)
+                .await
+                .expect("reading the answer");
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&head);
+        assert!(head.starts_with("HTTP/1.1 101"), "{head}");
+        stream.write_all(b"hello").await.expect("writing through");
+        let mut echoed = [0; 5];
+        stream.read_exact(&mut echoed).await.expect("reading back");
+        assert_eq!(&echoed, b"hello");
+    }
 }
