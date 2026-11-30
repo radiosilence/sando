@@ -19,6 +19,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+mimalloc = "0.1.52"
 nix.workspace = true
 percent-encoding.workspace = true
 sando = { workspace = true, features = ["config", "pipeline"] }
