@@ -83,7 +83,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     .context("publishing the assets")??;
 
     let mut steps = Watching::start(&project, &layout)?;
-    let changes = watch::spawn(&layout.root, &layout.staging, layout.excluded.clone())?;
+    let changes = watch::spawn(&layout.watch, &layout.staging, layout.excluded.clone())?;
     let shared = Arc::new(Shared::new());
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
     eprintln!("sdo: building, then serving http://{}", probe_addr(addr));
@@ -113,6 +113,9 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
 /// Where the site's files are, and what a change to each means.
 struct Layout {
     root: PathBuf,
+    /// What is watched: the site, or the cargo workspace around it, whose
+    /// other packages it may depend on by path.
+    watch: PathBuf,
     /// `[assets].dir`.
     assets: Option<PathBuf>,
     staging: PathBuf,
@@ -178,6 +181,7 @@ impl Layout {
         // directory cargo builds into.
         let mut excluded = vec![root.join("target"), root.join("dist")];
         let mut files = vec![project.file.clone()];
+        let mut watch = root.clone();
         let app = match project.launch {
             Launch::Cargo { .. } => {
                 let output = tokio::process::Command::new(
@@ -197,6 +201,9 @@ impl Layout {
                 let workspace = canonical(&metadata.workspace_root)?;
                 files.push(workspace.join("Cargo.toml"));
                 files.push(workspace.join("Cargo.lock"));
+                if root.starts_with(&workspace) {
+                    watch.clone_from(&workspace);
+                }
                 if let Ok(target) = canonical(&metadata.target_directory) {
                     excluded.push(target);
                 }
@@ -250,6 +257,7 @@ impl Layout {
 
         Ok(Self {
             root,
+            watch,
             assets,
             staging,
             public,

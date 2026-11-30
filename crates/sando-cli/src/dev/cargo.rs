@@ -73,20 +73,21 @@ pub async fn build(project: &Project) -> Result<Built, Failure> {
 async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Built, Failure> {
     let mut command =
         tokio::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    // Its output is read here and passed on, so cargo cannot see the
+    // terminal to decide on colour for itself.
+    let colour = std::io::stderr().is_terminal();
+    let format = if colour {
+        "--message-format=json-diagnostic-rendered-ansi"
+    } else {
+        "--message-format=json"
+    };
     command
-        .args([
-            "build",
-            "--message-format=json-diagnostic-rendered-ansi",
-            "-p",
-            package,
-        ])
+        .args(["build", format, "-p", package])
         .current_dir(&project.root);
     if let Some(bin) = bin {
         command.args(["--bin", bin]);
     }
-    // Its output is read here and passed on, so cargo cannot see the
-    // terminal to decide on colour for itself.
-    if std::io::stderr().is_terminal() {
+    if colour {
         command.arg("--color=always");
     }
 
