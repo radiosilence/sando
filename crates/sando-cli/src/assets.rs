@@ -117,7 +117,12 @@ pub fn sync(source: &Path, staging: &Path, changed: &Path) -> anyhow::Result<()>
             std::fs::write(&target, bytes).with_context(|| format!("writing {}", target.display()))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match std::fs::remove_file(&target) {
+            let removed = if target.is_dir() {
+                std::fs::remove_dir_all(&target)
+            } else {
+                std::fs::remove_file(&target)
+            };
+            match removed {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     Err(error).with_context(|| format!("removing {}", target.display()))
                 }
@@ -177,5 +182,30 @@ build = "touch {assets}/placeholder && touch \"$SANDO_ASSETS/variable\""
             staging.join("variable").is_file(),
             "SANDO_ASSETS named the staging directory"
         );
+    }
+
+    #[test]
+    fn a_changed_source_asset_is_copied_and_a_removed_one_unstaged() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let (source, staging) = (dir.path().join("assets"), dir.path().join("staging"));
+        std::fs::create_dir_all(source.join("fonts")).expect("creating the source");
+        std::fs::create_dir_all(&staging).expect("creating staging");
+        std::fs::write(source.join("fonts/mono.woff2"), "font").expect("writing a font");
+        std::fs::write(source.join("logo.svg"), "<svg/>").expect("writing a logo");
+
+        sync(&source, &staging, &source.join("logo.svg")).expect("copying a file");
+        sync(&source, &staging, &source.join("fonts")).expect("copying a directory");
+        assert_eq!(
+            std::fs::read_to_string(staging.join("logo.svg")).expect("the staged logo"),
+            "<svg/>"
+        );
+        assert!(staging.join("fonts/mono.woff2").is_file());
+
+        std::fs::remove_file(source.join("logo.svg")).expect("removing the logo");
+        sync(&source, &staging, &source.join("logo.svg")).expect("unstaging a file");
+        assert!(!staging.join("logo.svg").exists());
+        std::fs::remove_dir_all(source.join("fonts")).expect("removing the fonts");
+        sync(&source, &staging, &source.join("fonts")).expect("unstaging a directory");
+        assert!(!staging.join("fonts").exists());
     }
 }
