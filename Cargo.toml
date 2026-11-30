@@ -3,7 +3,7 @@ members = ["crates/*", "examples/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/radiosilence/sando"
@@ -11,7 +11,7 @@ repository = "https://github.com/radiosilence/sando"
 [workspace.dependencies]
 # The CLI is published against the library at the same version, so the
 # version here moves with [workspace.package] (scripts/versions.py).
-sando = { path = "crates/sando", version = "0.1.2", default-features = false }
+sando = { path = "crates/sando", version = "0.2.0", default-features = false }
 anyhow = "1"
 askama = "0.16"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
