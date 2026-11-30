@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "minimal"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "askama",
@@ -853,7 +853,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "sando"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "http",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "sando-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
