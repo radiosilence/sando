@@ -54,7 +54,7 @@ pub async fn build(project: &Project) -> Result<Built, Failure> {
             if let Some(build) = build {
                 let mut shell = tokio::process::Command::new("sh");
                 shell.arg("-c").arg(build).current_dir(&project.root);
-                let (status, tail) = run(shell, |_| {}).await?;
+                let (status, tail) = run(shell, None).await?;
                 if !status.success() {
                     return Err(Failure {
                         title: format!("app.build failed ({status})"),
@@ -95,38 +95,41 @@ async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Bu
     let mut compiled = false;
     let mut errors = Vec::new();
     let mut succeeded = false;
-    let (status, tail) = run(command, |line| {
-        let Ok(message) = serde_json::from_str::<Message>(line) else {
-            return;
-        };
-        match message.reason.as_str() {
-            "compiler-message" => {
-                let Some(diagnostic) = message.message else {
-                    return;
-                };
-                let Some(rendered) = diagnostic.rendered else {
-                    return;
-                };
-                let _ = std::io::stderr().lock().write_all(rendered.as_bytes());
-                if diagnostic.level.starts_with("error") {
-                    errors.push(plain(rendered.trim_end()));
+    let (status, tail) = run(
+        command,
+        Some(&mut |line: &str| {
+            let Ok(message) = serde_json::from_str::<Message>(line) else {
+                return;
+            };
+            match message.reason.as_str() {
+                "compiler-message" => {
+                    let Some(diagnostic) = message.message else {
+                        return;
+                    };
+                    let Some(rendered) = diagnostic.rendered else {
+                        return;
+                    };
+                    let _ = std::io::stderr().lock().write_all(rendered.as_bytes());
+                    if diagnostic.level.starts_with("error") {
+                        errors.push(plain(rendered.trim_end()));
+                    }
                 }
+                "compiler-artifact" => {
+                    if message.fresh == Some(false) {
+                        compiled = true;
+                    }
+                    if let (Some(target), Some(executable)) = (message.target, message.executable)
+                        && target.kind.iter().any(|k| k == "bin")
+                        && bin.is_none_or(|b| b == target.name)
+                    {
+                        binaries.push((target.name, executable));
+                    }
+                }
+                "build-finished" => succeeded = message.success == Some(true),
+                _ => {}
             }
-            "compiler-artifact" => {
-                if message.fresh == Some(false) {
-                    compiled = true;
-                }
-                if let (Some(target), Some(executable)) = (message.target, message.executable)
-                    && target.kind.iter().any(|k| k == "bin")
-                    && bin.is_none_or(|b| b == target.name)
-                {
-                    binaries.push((target.name, executable));
-                }
-            }
-            "build-finished" => succeeded = message.success == Some(true),
-            _ => {}
-        }
-    })
+        }),
+    )
     .await?;
     if !status.success() || !succeeded {
         return Err(Failure {
@@ -148,11 +151,12 @@ async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Bu
     })
 }
 
-/// Runs `command`, handing each line of its stdout to `line` and passing its
-/// stderr on to sdo's, and returns its status with the last lines of both.
+/// Runs `command` and returns its status with the last lines of its output.
+/// Its stderr is passed on to sdo's. Its stdout is handed line by line to
+/// `messages`, for cargo's JSON; without one it is passed on as well.
 async fn run(
     mut command: tokio::process::Command,
-    mut line: impl FnMut(&str),
+    mut messages: Option<&mut (dyn FnMut(&str) + Send)>,
 ) -> Result<(std::process::ExitStatus, String), Failure> {
     command
         .stdin(Stdio::null())
@@ -171,9 +175,18 @@ async fn run(
     if let Some(stdout) = child.stdout.take() {
         let mut lines = BufReader::new(stdout).lines();
         while let Ok(Some(text)) = lines.next_line().await {
-            line(&text);
-            if !text.starts_with('{') {
-                tail.push(plain(&text));
+            match messages.as_mut() {
+                Some(messages) => {
+                    messages(&text);
+                    // cargo's messages are JSON; anything else is for a person.
+                    if !text.starts_with('{') {
+                        tail.push(plain(&text));
+                    }
+                }
+                None => {
+                    let _ = writeln!(std::io::stderr().lock(), "{text}");
+                    tail.push(plain(&text));
+                }
             }
         }
     }

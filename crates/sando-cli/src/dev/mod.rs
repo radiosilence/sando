@@ -386,7 +386,7 @@ enum Done {
         compiled: bool,
         started: Instant,
     },
-    Step(usize),
+    Step(String),
 }
 
 struct Session {
@@ -407,9 +407,10 @@ struct Session {
     busy: bool,
     /// Whether `Sando.toml` changed and is to be read again.
     reload: bool,
-    /// Steps running, and those changed again meanwhile.
-    running: HashSet<usize>,
-    pending: HashSet<usize>,
+    /// Steps running, and those changed again meanwhile, by name: an index
+    /// would point at another step once `Sando.toml` is read again.
+    running: HashSet<String>,
+    pending: HashSet<String>,
     /// Every instance's process group not yet stopped, for shutdown.
     groups: instance::Groups,
     /// The steps' `watch` commands.
@@ -535,7 +536,9 @@ impl Session {
                 // Something changed during the build, so another follows at
                 // once, and this one is not worth starting.
                 if self.dirty {
-                    self.restart |= restart;
+                    // What it compiled is in place, so the next build finds
+                    // nothing to compile; it must start the result anyway.
+                    self.restart |= restart || result.as_ref().is_ok_and(|built| built.compiled);
                     return;
                 }
                 match result {
@@ -605,10 +608,10 @@ impl Session {
                     }
                 }
             }
-            Done::Step(index) => {
-                self.running.remove(&index);
-                if self.pending.remove(&index) {
-                    self.step(index, jobs);
+            Done::Step(name) => {
+                self.running.remove(&name);
+                if self.pending.remove(&name) {
+                    self.step(&name, jobs);
                 }
             }
         }
@@ -627,8 +630,10 @@ impl Session {
                 for (index, globs) in &layout.steps {
                     if globs.is_match(relative) {
                         claimed = true;
-                        if self.project.config.steps[*index].dev.is_some() {
-                            steps.insert(*index);
+                        if let Some(step) = self.project.config.steps.get(*index)
+                            && step.dev.is_some()
+                        {
+                            steps.insert(step.name.clone());
                         }
                     }
                 }
@@ -687,8 +692,8 @@ impl Session {
                 }
             }
         }
-        for index in steps {
-            self.step(index, jobs);
+        for name in steps {
+            self.step(&name, jobs);
         }
         if template && let Some(basis) = &self.basis {
             let patches = layout.patches(basis);
@@ -702,23 +707,27 @@ impl Session {
         }
     }
 
-    /// Runs a step's `dev` command, or runs it again once it finishes.
-    fn step(&mut self, index: usize, jobs: &mpsc::UnboundedSender<Done>) {
-        if !self.running.insert(index) {
-            self.pending.insert(index);
+    /// Runs a step's `dev` command, or runs it again once it finishes. A
+    /// step `Sando.toml` no longer has is not run.
+    fn step(&mut self, name: &str, jobs: &mpsc::UnboundedSender<Done>) {
+        if !self.running.insert(name.to_owned()) {
+            self.pending.insert(name.to_owned());
             return;
         }
-        let step = &self.project.config.steps[index];
-        let command = step
-            .dev
-            .as_deref()
+        let command = self
+            .project
+            .config
+            .steps
+            .iter()
+            .find(|step| step.name == name)
+            .and_then(|step| step.dev.as_deref())
             .map(|c| assets::step_command(c, &self.layout.staging));
         let Some(Ok(command)) = command else {
-            self.running.remove(&index);
+            self.running.remove(name);
             return;
         };
-        eprintln!("sdo: step {}: {command}", step.name);
-        let name = step.name.clone();
+        eprintln!("sdo: step {name}: {command}");
+        let name = name.to_owned();
         let mut shell = tokio::process::Command::new("sh");
         shell
             .arg("-c")
@@ -734,7 +743,7 @@ impl Session {
                 Ok(status) => eprintln!("sdo: step {name} failed ({status})"),
                 Err(error) => eprintln!("sdo: step {name} did not start: {error}"),
             }
-            let _ = jobs.send(Done::Step(index));
+            let _ = jobs.send(Done::Step(name));
         });
     }
 

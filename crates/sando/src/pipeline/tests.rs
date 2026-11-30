@@ -289,4 +289,21 @@ fn republishing_keeps_earlier_names_and_says_whether_anything_changed() {
     let third = republish(staging.path(), out.path(), options).expect("the third run");
     assert!(third.changed, "a fixed asset's new bytes are a change");
     assert_eq!(read(out.path(), "robots.txt"), "two");
+
+    fs::remove_file(staging.path().join("robots.txt")).expect("removing a fixed asset");
+    let fixed_none: Vec<String> = Vec::new();
+    let fourth = republish(
+        staging.path(),
+        out.path(),
+        Options {
+            fixed: &fixed_none,
+            origin: None,
+        },
+    )
+    .expect("the fourth run");
+    assert!(fourth.changed, "a fixed asset removed is a change");
+    assert!(
+        !out.path().join("robots.txt").exists(),
+        "a removed fixed asset is no longer published"
+    );
 }

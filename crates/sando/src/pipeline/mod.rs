@@ -103,11 +103,12 @@ pub struct Republished {
 }
 
 /// Publishes as [`publish`] does, into an `out` that may hold an earlier
-/// publication, for `sdo dev`. Nothing is removed: an app reads the new
-/// manifest only when it next looks, and until then serves the names the old
-/// one gave. A hashed name already there already has these bytes; a fixed
-/// asset and the manifest are replaced by renaming, so the app never reads
-/// half of one.
+/// publication, for `sdo dev`. A hashed name is never removed: an app reads
+/// the new manifest only when it next looks, and until then serves the names
+/// the old one gave. A hashed name already there already has these bytes; a
+/// fixed asset and the manifest are replaced by renaming, so the app never
+/// reads half of one, and a fixed asset gone from the staging directory is
+/// removed.
 pub fn republish(
     staging: &Path,
     out: &Path,
@@ -134,6 +135,21 @@ pub fn republish(
     let previous = std::fs::read_to_string(out.join(manifest::FILE))
         .ok()
         .and_then(|text| serde_json::from_str::<Manifest>(&text).ok());
+    // A hashed name that is gone names nothing; a fixed one would go on
+    // answering with what was removed.
+    for (name, published) in previous.iter().flatten() {
+        if name == published && !names.contains_key(name) {
+            match std::fs::remove_file(out.join(published)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(PipelineError::Write {
+                        path: out.join(published),
+                        source: error,
+                    });
+                }
+                _ => changed = true,
+            }
+        }
+    }
     if previous.as_ref() != Some(&names) {
         write_manifest(out, &names)?;
         changed = true;
