@@ -7,7 +7,6 @@
 //! app that fails to start shows why in the page as well as the terminal.
 
 use std::collections::{HashSet, VecDeque};
-use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::Stdio;
@@ -80,6 +79,7 @@ impl Instance {
         program: &Program,
         assets: &Path,
         ready: &str,
+        label: &str,
         groups: Groups,
     ) -> Result<Self, Failure> {
         let failed = |title: String, detail: String| Failure { title, detail };
@@ -114,10 +114,14 @@ impl Instance {
         let output = Tail::default();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            readers.push(tokio::spawn(output.clone().forward(stdout, false)));
+            readers.push(tokio::spawn(
+                output.clone().forward(stdout, label.to_owned()),
+            ));
         }
         if let Some(stderr) = child.stderr.take() {
-            readers.push(tokio::spawn(output.clone().forward(stderr, true)));
+            readers.push(tokio::spawn(
+                output.clone().forward(stderr, label.to_owned()),
+            ));
         }
         let (exit, exited) = watch::channel(None);
         tokio::spawn(async move {
@@ -222,8 +226,9 @@ fn signal_group(group: Pid, signal: Signal) {
 struct Tail(Arc<Mutex<VecDeque<String>>>);
 
 impl Tail {
-    /// Copies `from` to sdo's stdout or stderr line by line, keeping each.
-    async fn forward(self, from: impl AsyncRead + Unpin, stderr: bool) {
+    /// Copies `from` to sdo's stderr line by line under the app's name,
+    /// keeping each.
+    async fn forward(self, from: impl AsyncRead + Unpin, label: String) {
         let mut lines = BufReader::new(from);
         let mut line = Vec::new();
         loop {
@@ -232,12 +237,8 @@ impl Tail {
                 Ok(0) | Err(_) => return,
                 Ok(_) => {}
             }
-            let _ = if stderr {
-                std::io::stderr().lock().write_all(&line)
-            } else {
-                std::io::stdout().lock().write_all(&line)
-            };
             let text = String::from_utf8_lossy(&line);
+            crate::status::labelled(&label, &text);
             let mut tail = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if tail.len() == TAIL {
                 tail.pop_front();

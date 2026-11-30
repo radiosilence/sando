@@ -92,7 +92,7 @@ fn serve_builds_and_runs_the_example_until_sigterm() {
     std::thread::spawn(move || {
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             eprintln!("{line}");
-            if line.starts_with("sdo: serving") {
+            if line.trim_start().starts_with("Serving http") {
                 ready.send(()).ok();
             }
         }
@@ -309,7 +309,7 @@ fn whatever_the_app_leaves_behind_is_stopped_after_it_exits() {
     let server = "import http.server as h, os; host, port = os.environ['SANDO_ADDR'].rsplit(':', 1); h.HTTPServer((host, int(port)), h.SimpleHTTPRequestHandler).handle_request()";
     let site = command_site(&format!("{}exec python3 -c \"{server}\"", straggler("")));
     let (mut sdo, lines) = serve(site.path(), free_addr());
-    expect_line(&lines, "sdo: serving", Duration::from_secs(10));
+    expect_line(&lines, "Serving http", Duration::from_secs(10));
     let status = exit_within(&mut sdo, Duration::from_secs(10));
     assert!(status.success(), "sdo exits as the app did: {status}");
     let pid = std::fs::read_to_string(site.path().join("straggler.pid")).expect("the pid");

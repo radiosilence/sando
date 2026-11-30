@@ -102,7 +102,7 @@ pub fn spawn(
                 changed.push(path);
             }
             if let Err(error) = add(&mut watcher, &mut watched, found) {
-                eprintln!("sdo: {error:#}");
+                crate::status::warn(format_args!("{error:#}"));
             }
             if !changed.is_empty() && batches.send(changed).is_err() {
                 break;
@@ -132,7 +132,7 @@ fn collect(event: notify::Result<notify::Event>, paths: &mut BTreeSet<PathBuf>, 
         Ok(_) => {}
         Err(error) if !*warned => {
             *warned = true;
-            eprintln!("sdo: the file watcher reported: {error}");
+            crate::status::warn(format_args!("the file watcher reported: {error}"));
         }
         Err(_) => {}
     }

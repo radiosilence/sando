@@ -47,14 +47,14 @@ struct Diagnostic {
     rendered: Option<String>,
 }
 
-pub async fn build(project: &Project) -> Result<Built, Failure> {
+pub async fn build(project: &Project, loud: bool) -> Result<Built, Failure> {
     match &project.launch {
-        Launch::Cargo { package, bin } => cargo(project, package, bin.as_deref()).await,
+        Launch::Cargo { package, bin } => cargo(project, package, bin.as_deref(), loud).await,
         Launch::Command { command, build } => {
             if let Some(build) = build {
                 let mut shell = tokio::process::Command::new("sh");
                 shell.arg("-c").arg(build).current_dir(&project.root);
-                let (status, tail) = run(shell, None).await?;
+                let (status, tail) = run(shell, None, Echo::Labelled).await?;
                 if !status.success() {
                     return Err(Failure {
                         title: format!("app.build failed ({status})"),
@@ -70,7 +70,12 @@ pub async fn build(project: &Project) -> Result<Built, Failure> {
     }
 }
 
-async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Built, Failure> {
+async fn cargo(
+    project: &Project,
+    package: &str,
+    bin: Option<&str>,
+    loud: bool,
+) -> Result<Built, Failure> {
     let mut command =
         tokio::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     // Its output is read here and passed on, so cargo cannot see the
@@ -129,9 +134,15 @@ async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Bu
                 _ => {}
             }
         }),
+        if loud { Echo::Raw } else { Echo::Quiet },
     )
     .await?;
     if !status.success() || !succeeded {
+        // Held back while the build ran; a build script's panic, say, is
+        // explained only there.
+        if !loud && errors.is_empty() {
+            let _ = writeln!(std::io::stderr().lock(), "{tail}");
+        }
         return Err(Failure {
             title: "cargo build failed".into(),
             detail: if errors.is_empty() {
@@ -151,12 +162,24 @@ async fn cargo(project: &Project, package: &str, bin: Option<&str>) -> Result<Bu
     })
 }
 
+/// How a build's own output reaches sdo's stderr.
+#[derive(Clone, Copy)]
+enum Echo {
+    /// As it comes: cargo's lines, which read as sdo's do.
+    Raw,
+    /// Not at all: kept for a failure.
+    Quiet,
+    /// Under the name `build`.
+    Labelled,
+}
+
 /// Runs `command` and returns its status with the last lines of its output.
-/// Its stderr is passed on to sdo's. Its stdout is handed line by line to
-/// `messages`, for cargo's JSON; without one it is passed on as well.
+/// Its stdout is handed line by line to `messages`, for cargo's JSON;
+/// without one it is shown as `echo` says, as its stderr is.
 async fn run(
     mut command: tokio::process::Command,
     mut messages: Option<&mut (dyn FnMut(&str) + Send)>,
+    echo: Echo,
 ) -> Result<(std::process::ExitStatus, String), Failure> {
     command
         .stdin(Stdio::null())
@@ -170,7 +193,7 @@ async fn run(
     let stderr = child
         .stderr
         .take()
-        .map(|stderr| tokio::spawn(pass_on(stderr)));
+        .map(|stderr| tokio::spawn(pass_on(stderr, echo)));
     let mut tail = Vec::new();
     if let Some(stdout) = child.stdout.take() {
         // Read as bytes, so a line that is not UTF-8 is shown as best it can
@@ -195,7 +218,7 @@ async fn run(
                     }
                 }
                 None => {
-                    let _ = writeln!(std::io::stderr().lock(), "{text}");
+                    show(text, echo);
                     tail.push(plain(text));
                 }
             }
@@ -214,8 +237,18 @@ async fn run(
     Ok((status, tail[start..].join("\n")))
 }
 
-/// Copies a stream to sdo's stderr, returning its lines.
-async fn pass_on(from: impl AsyncRead + Unpin) -> Vec<String> {
+fn show(line: &str, echo: Echo) {
+    match echo {
+        Echo::Raw => {
+            let _ = writeln!(std::io::stderr().lock(), "{line}");
+        }
+        Echo::Quiet => {}
+        Echo::Labelled => crate::status::labelled("build", line),
+    }
+}
+
+/// Shows a stream as `echo` says, returning its last lines.
+async fn pass_on(from: impl AsyncRead + Unpin, echo: Echo) -> Vec<String> {
     let mut reader = BufReader::new(from);
     let mut line = Vec::new();
     let mut kept = Vec::new();
@@ -225,8 +258,10 @@ async fn pass_on(from: impl AsyncRead + Unpin) -> Vec<String> {
             Ok(0) | Err(_) => return kept,
             Ok(_) => {}
         }
-        let _ = std::io::stderr().lock().write_all(&line);
-        kept.push(plain(String::from_utf8_lossy(&line).trim_end()));
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim_end_matches(['\n', '\r']);
+        show(text, echo);
+        kept.push(plain(text));
         if kept.len() > TAIL {
             kept.remove(0);
         }

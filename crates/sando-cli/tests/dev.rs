@@ -255,7 +255,7 @@ fn dev_brings_each_kind_of_change_into_the_page() {
             send.send(line).ok();
         }
     });
-    line(&lines, "sdo: serving", BUILD_TIMEOUT);
+    line(&lines, "Serving http", BUILD_TIMEOUT);
 
     let (code, page) = get(addr, "/", &[]);
     assert_eq!(code, 200, "{page}");
@@ -279,7 +279,7 @@ fn dev_brings_each_kind_of_change_into_the_page() {
         page.contains(r#"<nav class="edited">"#),
         "the edit shows before the rebuild: {page}"
     );
-    line(&lines, "sdo: rebuilt", CHANGE_TIMEOUT);
+    line(&lines, "Rebuilt in", CHANGE_TIMEOUT);
     let (_, page) = get(addr, "/de-DE/", &[]);
     assert!(
         page.contains(r#"<nav class="edited">"#),
@@ -313,7 +313,7 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     let mut text = std::fs::read_to_string(&css).expect("reading the stylesheet");
     text.push_str("\nnav { color: rebeccapurple; }\n");
     std::fs::write(&css, text).expect("editing the stylesheet");
-    line(&lines, "sdo: republished the assets", CHANGE_TIMEOUT);
+    line(&lines, "Published changed assets", CHANGE_TIMEOUT);
     let (_, page) = get(addr, "/", &[]);
     assert_ne!(
         stylesheet(&page),
@@ -323,7 +323,7 @@ fn dev_brings_each_kind_of_change_into_the_page() {
 
     // A file the app is not compiled from, as content read at startup is.
     std::fs::write(site.join("notes.md"), "# Notes\n").expect("writing a content file");
-    line(&lines, "sdo: restarted", CHANGE_TIMEOUT);
+    line(&lines, "Restarted in", CHANGE_TIMEOUT);
 
     // A step's own input runs the step and republishes, and leaves the app.
     std::fs::write(site.join("styles/extra.css"), "a { color: blue; }\n")
@@ -331,9 +331,9 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     self::lines(
         &lines,
         &[
-            "sdo: step extra",
-            "sdo: republished the assets",
-            "sdo: nothing to restart",
+            "Running extra",
+            "Published changed assets",
+            "Kept the app running",
         ],
         CHANGE_TIMEOUT,
     );
@@ -342,12 +342,12 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     let mut config = std::fs::read_to_string(site.join("Sando.toml")).expect("Sando.toml");
     config.push_str("\n# edited\n");
     std::fs::write(site.join("Sando.toml"), config).expect("editing Sando.toml");
-    line(&lines, "sdo: read Sando.toml again", CHANGE_TIMEOUT);
+    line(&lines, "Reloaded Sando.toml", CHANGE_TIMEOUT);
 
     // The staging directory is still watched after it is restaged.
     std::fs::write(site.join("styles/extra.css"), "a { color: green; }\n")
         .expect("editing a step's input again");
-    line(&lines, "sdo: republished the assets", CHANGE_TIMEOUT);
+    line(&lines, "Published changed assets", CHANGE_TIMEOUT);
 
     // A document that is not HTML, opened in a tab, is framed.
     let (code, page) = get(addr, "/robots.txt", &[("sec-fetch-dest", "document")]);

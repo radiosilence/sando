@@ -21,7 +21,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 
 ## Commands
 
-`sdo` finds `Sando.toml` by walking up from the current directory, as cargo finds `Cargo.toml`; `-C DIR` starts from another directory, as with `git -C`.
+`sdo` finds `Sando.toml` by walking up from the current directory, as cargo finds `Cargo.toml`; `-C DIR` starts from another directory, as with `git -C`. Its own lines read like cargo's, a verb and then what it is about, and every line a step or the app writes carries the step's or the app's name, so it is clear whose a line is.
 
 | Command | Does |
 |---|---|

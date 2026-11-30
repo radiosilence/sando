@@ -10,6 +10,7 @@ mod app;
 mod assets;
 mod crawl;
 mod dev;
+mod status;
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -115,7 +116,7 @@ fn main() -> ExitCode {
     match run(cli) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("sdo: {error:#}");
+            status::error(format_args!("{error:#}"));
             ExitCode::FAILURE
         }
     }
@@ -153,7 +154,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let program = app::build(&project)?;
             let dist = project.root.join("dist");
             let summary = app::with_app(&project, program, &assets, |addr| {
-                eprintln!("sdo: crawling http://{addr}");
+                status::say("Crawling", format_args!("http://{addr}"));
                 crawl::crawl(
                     addr,
                     &project.entries,
