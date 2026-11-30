@@ -1,0 +1,1 @@
+- **`[dev]`.** `restart` is removed, since `sdo dev` restarts the app for any file cargo does not compile; `addr` sets where `sdo dev` listens.
