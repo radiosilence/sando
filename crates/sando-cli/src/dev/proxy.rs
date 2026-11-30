@@ -1,0 +1,361 @@
+//! The port `sdo dev` holds. It forwards every request to the app instance
+//! currently serving, injects the client into whole HTML documents, and
+//! serves the client and its event stream under `/_sando/`, which survive
+//! every restart because they live here rather than in the app.
+//!
+//! The app is asked for uncompressed responses, so a document can be read
+//! and patched. Anything else, a Datastar stream above all, is passed through
+//! as it arrives.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use futures_util::{Stream, StreamExt as _, stream};
+use http::header::{self, HeaderMap, HeaderValue};
+use http::{Method, StatusCode, Uri};
+use http_body_util::BodyExt as _;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+use tokio::sync::broadcast;
+
+use super::literal::{self, Patch};
+use super::{Failure, page};
+
+const CLIENT_JS: &str = include_str!("client.js");
+/// idiomorph 0.8.0 (0BSD), from its npm package's `dist/idiomorph.esm.js`.
+const IDIOMORPH_JS: &str = include_str!("idiomorph.js");
+
+/// What every page is told on its event stream, whole each time: which
+/// generation of the site it should show, whether a build is running, and
+/// the failure standing, if any. A page that misses one hears the next.
+#[derive(Default)]
+struct Status {
+    /// Bumped by every change a page might show.
+    count: u64,
+    building: bool,
+    failure: Option<Failure>,
+}
+
+/// What the proxy and the session share.
+pub struct Shared {
+    /// The instance serving, if any.
+    upstream: RwLock<Option<SocketAddr>>,
+    /// Literal template edits applied to documents until the rebuild.
+    patches: RwLock<Vec<Patch>>,
+    status: Mutex<Status>,
+    /// Each run of `sdo dev` starts its own, so a page left open from an
+    /// earlier one never matches.
+    nonce: String,
+    /// Says only that the status changed; each stream reads it then.
+    changes: broadcast::Sender<()>,
+    client: Client<HttpConnector, Body>,
+}
+
+impl Shared {
+    pub fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| format!("{:x}", d.as_millis()))
+            .unwrap_or_default();
+        Self {
+            upstream: RwLock::new(None),
+            patches: RwLock::new(Vec::new()),
+            status: Mutex::new(Status::default()),
+            nonce,
+            changes: broadcast::channel(16).0,
+            client: Client::builder(TokioExecutor::new()).build_http(),
+        }
+    }
+
+    fn status(&self) -> std::sync::MutexGuard<'_, Status> {
+        self.status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn generation(&self) -> String {
+        format!("{}.{}", self.nonce, self.status().count)
+    }
+
+    fn event(&self) -> Event {
+        let status = self.status();
+        let failure = status
+            .failure
+            .as_ref()
+            .map(|f| serde_json::json!({ "title": f.title, "detail": f.detail }));
+        let data = serde_json::json!({
+            "generation": format!("{}.{}", self.nonce, status.count),
+            "building": status.building,
+            "failure": failure,
+        });
+        Event::default().event("status").data(data.to_string())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Status)) {
+        change(&mut self.status());
+        let _ = self.changes.send(());
+    }
+
+    pub fn upstream(&self) -> Option<SocketAddr> {
+        *self.upstream.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_upstream(&self, addr: Option<SocketAddr>) {
+        *self
+            .upstream
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = addr;
+    }
+
+    /// Replaces the patches, saying whether they changed.
+    pub fn set_patches(&self, patches: Vec<Patch>) -> bool {
+        let mut current = self.patches.write().unwrap_or_else(PoisonError::into_inner);
+        if *current == patches {
+            return false;
+        }
+        *current = patches;
+        true
+    }
+
+    pub fn building(&self) {
+        self.update(|status| status.building = true);
+    }
+
+    /// What the app serves has changed: every page fetches itself again.
+    pub fn changed(&self) {
+        self.update(|status| status.count += 1);
+    }
+
+    /// A new instance is serving: any failure is over.
+    pub fn serving(&self) {
+        self.update(|status| {
+            status.count += 1;
+            status.building = false;
+            status.failure = None;
+        });
+    }
+
+    /// A build or the app failed. Whatever was serving still is.
+    pub fn failed(&self, failure: Failure) {
+        self.update(|status| {
+            status.building = false;
+            status.failure = Some(failure);
+        });
+    }
+
+    fn failing(&self) -> bool {
+        self.status().failure.is_some()
+    }
+}
+
+pub fn router(shared: Arc<Shared>) -> Router {
+    Router::new()
+        .route("/_sando/client.js", get(|| async { script(CLIENT_JS) }))
+        .route(
+            "/_sando/idiomorph.js",
+            get(|| async { script(IDIOMORPH_JS) }),
+        )
+        .route("/_sando/events", get(events))
+        .fallback(forward)
+        .with_state(shared)
+}
+
+fn script(source: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        source,
+    )
+        .into_response()
+}
+
+async fn events(
+    State(shared): State<Arc<Shared>>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    // Subscribed before the status is read, so no change falls between.
+    let receiver = shared.changes.subscribe();
+    let first = shared.event();
+    let rest = stream::unfold((receiver, shared), |(mut receiver, shared)| async move {
+        match receiver.recv().await {
+            // A page too slow to hear every change hears the latest.
+            Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                Some((Ok(shared.event()), (receiver, shared)))
+            }
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    });
+    Sse::new(stream::once(async { Ok(first) }).chain(rest)).keep_alive(KeepAlive::default())
+}
+
+/// Headers that describe one connection rather than the message, which a
+/// proxy does not pass on.
+const HOP_BY_HOP: [&str; 8] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+fn strip_hop_by_hop(headers: &mut HeaderMap) {
+    for name in HOP_BY_HOP {
+        headers.remove(name);
+    }
+}
+
+async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map_or("/", |p| p.as_str())
+        .to_owned();
+    let raw = path_and_query
+        .strip_prefix(page::RAW)
+        .filter(|rest| rest.starts_with('/'))
+        .map(str::to_owned);
+    let target = raw.clone().unwrap_or_else(|| path_and_query.clone());
+
+    let Some(upstream) = shared.upstream() else {
+        let (title, message) = if !shared.failing() {
+            (
+                "Starting",
+                "sdo dev is building the app; this page reloads when it is ready.",
+            )
+        } else {
+            (
+                "The app is not running",
+                "It failed to build or to start; the error is shown over this page and in the terminal. Saving a fix rebuilds it.",
+            )
+        };
+        return status_page(&shared, title, message);
+    };
+
+    let Ok(uri) = format!("http://{upstream}{target}").parse::<Uri>() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    parts.uri = uri;
+    strip_hop_by_hop(&mut parts.headers);
+    // Uncompressed, so a document can be patched and the client injected.
+    parts.headers.insert(
+        header::ACCEPT_ENCODING,
+        HeaderValue::from_static("identity"),
+    );
+    let datastar = parts.headers.contains_key("datastar-request");
+    let head = parts.method == Method::HEAD;
+    let navigation = parts.method == Method::GET
+        && parts
+            .headers
+            .get("sec-fetch-dest")
+            .is_some_and(|dest| dest == "document");
+
+    let response = match shared
+        .client
+        .request(Request::from_parts(parts, body))
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            return status_page(
+                &shared,
+                "The app did not answer",
+                &format!("Forwarding to it failed: {error}"),
+            );
+        }
+    };
+    let (mut parts, body) = response.into_parts();
+    strip_hop_by_hop(&mut parts.headers);
+
+    if raw.is_some() {
+        // Framed by the page below, which the app's own policy would refuse.
+        parts.headers.remove(header::X_FRAME_OPTIONS);
+        parts.headers.remove(header::CONTENT_SECURITY_POLICY);
+        parts
+            .headers
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Response::from_parts(parts, Body::new(body));
+    }
+
+    let html = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if html && !datastar && !head {
+        let bytes = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) => {
+                return status_page(
+                    &shared,
+                    "The app did not answer",
+                    &format!("Reading its response failed: {error}"),
+                );
+            }
+        };
+        let text = match std::str::from_utf8(&bytes) {
+            Ok(text) if page::is_document(&bytes) => text,
+            _ => return Response::from_parts(parts, Body::from(bytes)),
+        };
+        let patches = shared
+            .patches
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let patched = literal::apply(text, &patches);
+        let injected = page::inject(&patched, &shared.generation());
+        parts.headers.remove(header::CONTENT_LENGTH);
+        parts.headers.remove(header::ETAG);
+        parts.headers.remove(header::LAST_MODIFIED);
+        parts
+            .headers
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Response::from_parts(parts, Body::from(injected));
+    }
+
+    let attachment = parts
+        .headers
+        .get(header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.trim_start()
+                .to_ascii_lowercase()
+                .starts_with("attachment")
+        });
+    if navigation && !html && parts.status == StatusCode::OK && !attachment {
+        let framed = page::frame(&target, &shared.generation());
+        return (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            framed,
+        )
+            .into_response();
+    }
+
+    Response::from_parts(parts, Body::new(body))
+}
+
+fn status_page(shared: &Shared, title: &str, message: &str) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        page::status(title, message, &shared.generation()),
+    )
+        .into_response()
+}

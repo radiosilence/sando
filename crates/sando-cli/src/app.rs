@@ -25,13 +25,14 @@ use signal_hook::iterator::Signals;
 /// How long a started app has to answer its readiness path. blit's debug
 /// build takes 2.3 s, nearly all of it typesetting; a release build of the
 /// same is near instant, so this only catches an app that will never answer.
-const READY_TIMEOUT: Duration = Duration::from_secs(60);
+pub const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Between readiness probes. The app is another process with no way to say
 /// it is listening but answering, so asking is the only signal there is.
-const PROBE_INTERVAL: Duration = Duration::from_millis(50);
+pub const PROBE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// A built app, ready to start.
+#[derive(Clone)]
 pub enum Program {
     Binary(PathBuf),
     Shell(String),
@@ -116,6 +117,11 @@ fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<
     if !status.success() {
         bail!("cargo build failed ({status})");
     }
+    one_binary(binaries, package)
+}
+
+/// The one binary cargo built, of those it named (name, path).
+pub fn one_binary(mut binaries: Vec<(String, PathBuf)>, package: &str) -> anyhow::Result<PathBuf> {
     match binaries.len() {
         1 => Ok(binaries.remove(0).1),
         0 => bail!("cargo built no binary for package {package}"),
@@ -367,7 +373,7 @@ fn finished(child: &mut Child, status: Option<ExitStatus>) -> anyhow::Result<Exi
 /// Where readiness is asked. An unspecified address (`0.0.0.0`, `::`) is one
 /// to listen on, not to connect to, so it is asked on the loopback address of
 /// the same family.
-fn probe_addr(addr: SocketAddr) -> SocketAddr {
+pub fn probe_addr(addr: SocketAddr) -> SocketAddr {
     match addr.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => {
             SocketAddr::new(Ipv4Addr::LOCALHOST.into(), addr.port())
@@ -406,7 +412,7 @@ fn wait_ready(child: &mut Child, addr: SocketAddr, path: &str) -> anyhow::Result
 
 /// The status of `GET path`, or `None` when nothing answers. A request by
 /// hand rather than an HTTP client: one line out and one line back.
-fn probe(addr: SocketAddr, path: &str) -> Option<u16> {
+pub fn probe(addr: SocketAddr, path: &str) -> Option<u16> {
     let timeout = Duration::from_secs(2);
     let mut stream = TcpStream::connect_timeout(&addr, timeout).ok()?;
     stream.set_read_timeout(Some(timeout)).ok()?;

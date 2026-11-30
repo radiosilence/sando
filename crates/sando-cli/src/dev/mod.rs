@@ -1,0 +1,707 @@
+//! `sdo dev`: the app built and run behind a proxy that holds the port, and
+//! every change brought into the open pages in place.
+//!
+//! A change is sorted by what it touches. An asset is republished; a file a
+//! step watches runs the step; anything else in the app's packages is built
+//! with cargo, and the result started beside the running instance, which the
+//! proxy then swaps for it. When cargo compiled nothing, the change was to a
+//! file the app reads as it runs (Typst, Markdown, a catalogue), and the same
+//! binary is started again. A template edit that changes only literal text is
+//! also shown at once, before the build finishes ([`literal`]).
+//!
+//! Each of these ends by telling every page to fetch itself again and morph
+//! the result into what is on screen (`client.js`).
+
+mod cargo;
+mod instance;
+mod literal;
+mod page;
+mod proxy;
+mod watch;
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
+use std::sync::Arc;
+
+use anyhow::{Context as _, bail};
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
+use sando::config::{Launch, Project};
+use sando::pipeline::republish;
+use serde::Deserialize;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use crate::app::probe_addr;
+use crate::assets;
+use instance::Instance;
+use proxy::Shared;
+
+/// Something that went wrong, as a page shows it over itself.
+#[derive(Debug, Clone)]
+pub struct Failure {
+    pub title: String,
+    pub detail: String,
+}
+
+pub fn run(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("starting the runtime")?
+        .block_on(session(project, addr))
+}
+
+async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
+    let listener = match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            bail!("{addr} is already in use")
+        }
+        Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
+    };
+    let project = Arc::new(project);
+    let layout = Arc::new(Layout::read(&project).await?);
+
+    tokio::task::spawn_blocking({
+        let (project, layout) = (Arc::clone(&project), Arc::clone(&layout));
+        move || -> anyhow::Result<()> {
+            assets::stage(&project, &layout.staging)?;
+            if layout.public.exists() {
+                std::fs::remove_dir_all(&layout.public)
+                    .with_context(|| format!("clearing {}", layout.public.display()))?;
+            }
+            republish(&layout.staging, &layout.public, assets::options(&project))?;
+            Ok(())
+        }
+    })
+    .await
+    .context("publishing the assets")??;
+
+    let mut steps = Watching::start(&project, &layout)?;
+    let changes = watch::spawn(&layout.root, &layout.staging, layout.excluded.clone())?;
+    let shared = Arc::new(Shared::new());
+    let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
+    eprintln!("sdo: building, then serving http://{}", probe_addr(addr));
+
+    let mut session = Session {
+        project,
+        layout,
+        shared,
+        shown: probe_addr(addr),
+        current: None,
+        basis: None,
+        dirty: true,
+        busy: false,
+        running: HashSet::new(),
+        pending: HashSet::new(),
+        groups: instance::Groups::default(),
+    };
+    let outcome = tokio::select! {
+        served = server.into_future() => served.context("serving"),
+        done = session.run(changes) => done,
+    };
+    session.shutdown().await;
+    steps.stop();
+    outcome.map(|()| ExitCode::SUCCESS)
+}
+
+/// Where the site's files are, and what a change to each means.
+struct Layout {
+    root: PathBuf,
+    /// `[assets].dir`.
+    assets: Option<PathBuf>,
+    staging: PathBuf,
+    public: PathBuf,
+    /// The directories the app is built from or reads as it runs: the cargo
+    /// workspace's packages, or the whole site for an app cargo does not
+    /// build.
+    app: Vec<PathBuf>,
+    /// Files outside those that the build reads.
+    files: Vec<PathBuf>,
+    /// askama's template directories, for literal edits.
+    templates: Vec<PathBuf>,
+    /// Never watched: build output.
+    excluded: Vec<PathBuf>,
+    /// Each step with a `dev` command, by index, and what it runs on.
+    steps: Vec<(usize, GlobSet)>,
+}
+
+/// `cargo metadata`, read leniently.
+#[derive(Deserialize)]
+struct Metadata {
+    packages: Vec<MetadataPackage>,
+    workspace_root: PathBuf,
+    target_directory: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct MetadataPackage {
+    manifest_path: PathBuf,
+}
+
+/// The parts of `askama.toml` that decide where templates are and whether
+/// they use askama's default delimiters.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AskamaToml {
+    general: AskamaGeneral,
+    syntax: Vec<toml::Table>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct AskamaGeneral {
+    dirs: Option<Vec<String>>,
+    default_syntax: Option<String>,
+}
+
+impl Layout {
+    async fn read(project: &Project) -> anyhow::Result<Self> {
+        let canonical = |path: &Path| {
+            std::fs::canonicalize(path).with_context(|| format!("resolving {}", path.display()))
+        };
+        let root = canonical(&project.root)?;
+        let dev = root.join("target/sando/dev");
+        let (staging, public) = (dev.join("assets"), dev.join("public"));
+        std::fs::create_dir_all(&staging)
+            .with_context(|| format!("creating {}", staging.display()))?;
+        let assets = match &project.config.assets {
+            Some(assets) => Some(canonical(&root.join(&assets.dir))?),
+            None => None,
+        };
+        // sando's own directories are under the site's `target/`, whichever
+        // directory cargo builds into.
+        let mut excluded = vec![root.join("target"), root.join("dist")];
+        let mut files = vec![project.file.clone()];
+        let app = match project.launch {
+            Launch::Cargo { .. } => {
+                let output = tokio::process::Command::new(
+                    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+                )
+                .args(["metadata", "--format-version", "1", "--no-deps"])
+                .current_dir(&root)
+                .stderr(Stdio::inherit())
+                .output()
+                .await
+                .context("running cargo metadata")?;
+                if !output.status.success() {
+                    bail!("cargo metadata failed ({})", output.status);
+                }
+                let metadata: Metadata =
+                    serde_json::from_slice(&output.stdout).context("reading cargo metadata")?;
+                let workspace = canonical(&metadata.workspace_root)?;
+                files.push(workspace.join("Cargo.toml"));
+                files.push(workspace.join("Cargo.lock"));
+                if let Ok(target) = canonical(&metadata.target_directory) {
+                    excluded.push(target);
+                }
+                metadata
+                    .packages
+                    .iter()
+                    .filter_map(|p| p.manifest_path.parent())
+                    .map(canonical)
+                    .collect::<anyhow::Result<Vec<_>>>()?
+            }
+            Launch::Command { .. } => vec![root.clone()],
+        };
+        let files = files
+            .iter()
+            .map(|f| canonical(f).unwrap_or_else(|_| f.clone()))
+            .collect();
+
+        let mut templates = Vec::new();
+        let mut custom_syntax = false;
+        for dir in &app {
+            let config: AskamaToml = std::fs::read_to_string(dir.join("askama.toml"))
+                .ok()
+                .and_then(|text| toml::from_str(&text).ok())
+                .unwrap_or_default();
+            custom_syntax |= !config.syntax.is_empty() || config.general.default_syntax.is_some();
+            let dirs = config
+                .general
+                .dirs
+                .unwrap_or_else(|| vec!["templates".into()]);
+            templates.extend(dirs.iter().filter_map(|d| canonical(&dir.join(d)).ok()));
+        }
+        // Another syntax's delimiters would be read as literal text.
+        if custom_syntax {
+            templates.clear();
+        }
+
+        let mut steps = Vec::new();
+        for (index, step) in project.config.steps.iter().enumerate() {
+            if step.dev.is_none() {
+                continue;
+            }
+            let mut globs = GlobSetBuilder::new();
+            for pattern in &step.on {
+                globs
+                    .add(Glob::new(pattern).with_context(|| {
+                        format!("steps[{index}].on: {pattern:?} is not a glob")
+                    })?);
+            }
+            steps.push((index, globs.build().context("compiling a step's globs")?));
+        }
+
+        Ok(Self {
+            root,
+            assets,
+            staging,
+            public,
+            app,
+            files,
+            templates,
+            excluded,
+            steps,
+        })
+    }
+
+    fn is_app(&self, path: &Path) -> bool {
+        self.files.iter().any(|f| f == path) || self.app.iter().any(|d| path.starts_with(d))
+    }
+
+    fn is_template(&self, path: &Path) -> bool {
+        self.templates.iter().any(|d| path.starts_with(d))
+    }
+
+    /// The templates as they are now.
+    fn snapshot(&self) -> Snapshot {
+        let mut out = BTreeMap::new();
+        for dir in &self.templates {
+            read_tree(dir, &mut out);
+        }
+        out
+    }
+
+    /// The literal edits from `basis` to the templates now.
+    fn patches(&self, basis: &Snapshot) -> Vec<literal::Patch> {
+        let mut patches = Vec::new();
+        for (path, old) in basis {
+            let Ok(new) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if new != *old
+                && let Some(found) = literal::diff(old, &new)
+            {
+                patches.extend(found);
+            }
+        }
+        patches
+    }
+}
+
+/// Template files and their text.
+type Snapshot = BTreeMap<PathBuf, String>;
+
+fn read_tree(dir: &Path, out: &mut Snapshot) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            read_tree(&path, out);
+        } else if let Ok(text) = std::fs::read_to_string(&path) {
+            out.insert(path, text);
+        }
+    }
+}
+
+/// What a job spawned by the session reports.
+enum Done {
+    Built {
+        result: Result<cargo::Built, Failure>,
+        snapshot: Snapshot,
+        started: Instant,
+    },
+    Started {
+        result: Result<Instance, Failure>,
+        snapshot: Snapshot,
+        compiled: bool,
+        started: Instant,
+    },
+    Step(usize),
+}
+
+struct Session {
+    project: Arc<Project>,
+    layout: Arc<Layout>,
+    shared: Arc<Shared>,
+    /// The address as printed.
+    shown: SocketAddr,
+    current: Option<Instance>,
+    /// The templates the current instance was built from.
+    basis: Option<Snapshot>,
+    /// Whether a change since the last build started needs another.
+    dirty: bool,
+    /// Whether a build or a start is under way.
+    busy: bool,
+    /// Steps running, and those changed again meanwhile.
+    running: HashSet<usize>,
+    pending: HashSet<usize>,
+    /// Every instance's process group not yet stopped, for shutdown.
+    groups: instance::Groups,
+}
+
+impl Session {
+    async fn run(
+        &mut self,
+        mut changes: mpsc::UnboundedReceiver<Vec<PathBuf>>,
+    ) -> anyhow::Result<()> {
+        let mut interrupt = signal(SignalKind::interrupt()).context("handling SIGINT")?;
+        let mut terminate = signal(SignalKind::terminate()).context("handling SIGTERM")?;
+        let mut hangup = signal(SignalKind::hangup()).context("handling SIGHUP")?;
+        let mut quit = signal(SignalKind::quit()).context("handling SIGQUIT")?;
+        let (jobs, mut done) = mpsc::unbounded_channel();
+        loop {
+            if self.dirty && !self.busy {
+                self.build(&jobs);
+            }
+            let exited = self.current.as_ref().map(Instance::exited);
+            let exited = async move {
+                match exited {
+                    Some(mut exited) => {
+                        let _ = exited.wait_for(Option::is_some).await;
+                        exited.borrow().clone().unwrap_or_default()
+                    }
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                batch = changes.recv() => match batch {
+                    Some(paths) => self.changed(&paths, &jobs),
+                    None => bail!("the file watcher stopped"),
+                },
+                Some(finished) = done.recv() => self.finished(finished, &jobs),
+                how = exited => self.crashed(&how),
+                _ = interrupt.recv() => return Ok(()),
+                _ = terminate.recv() => return Ok(()),
+                _ = hangup.recv() => return Ok(()),
+                _ = quit.recv() => return Ok(()),
+            }
+        }
+    }
+
+    fn build(&mut self, jobs: &mpsc::UnboundedSender<Done>) {
+        self.dirty = false;
+        self.busy = true;
+        self.shared.building();
+        let snapshot = self.layout.snapshot();
+        let (project, jobs) = (Arc::clone(&self.project), jobs.clone());
+        let started = Instant::now();
+        tokio::spawn(async move {
+            let result = cargo::build(&project).await;
+            let _ = jobs.send(Done::Built {
+                result,
+                snapshot,
+                started,
+            });
+        });
+    }
+
+    fn finished(&mut self, done: Done, jobs: &mpsc::UnboundedSender<Done>) {
+        match done {
+            Done::Built {
+                result,
+                snapshot,
+                started,
+            } => {
+                self.busy = false;
+                // Something changed during the build, so another follows at
+                // once, and this one is not worth starting.
+                if self.dirty {
+                    return;
+                }
+                match result {
+                    Err(failure) => {
+                        eprintln!("sdo: {}", failure.title);
+                        self.shared.failed(failure);
+                    }
+                    Ok(built) => {
+                        self.busy = true;
+                        let (project, layout) =
+                            (Arc::clone(&self.project), Arc::clone(&self.layout));
+                        let (jobs, groups) = (jobs.clone(), self.groups.clone());
+                        tokio::spawn(async move {
+                            let result = Instance::start(
+                                &project.root,
+                                &built.program,
+                                &layout.public,
+                                &project.config.app.ready,
+                                groups,
+                            )
+                            .await;
+                            let _ = jobs.send(Done::Started {
+                                result,
+                                snapshot,
+                                compiled: built.compiled,
+                                started,
+                            });
+                        });
+                    }
+                }
+            }
+            Done::Started {
+                result,
+                snapshot,
+                compiled,
+                started,
+            } => {
+                self.busy = false;
+                match result {
+                    Err(failure) => {
+                        eprintln!("sdo: {}", failure.title);
+                        self.shared.failed(failure);
+                    }
+                    Ok(instance) => {
+                        self.shared.set_upstream(Some(instance.addr));
+                        let previous = self.current.replace(instance);
+                        self.shared.set_patches(self.layout.patches(&snapshot));
+                        self.basis = Some(snapshot);
+                        self.shared.serving();
+                        let took = started.elapsed().as_secs_f64();
+                        match previous {
+                            None => eprintln!(
+                                "sdo: serving http://{} (ready in {took:.2}s)",
+                                self.shown
+                            ),
+                            Some(previous) => {
+                                let what = if compiled { "rebuilt" } else { "restarted" };
+                                eprintln!("sdo: {what} in {took:.2}s");
+                                tokio::spawn(previous.stop());
+                            }
+                        }
+                    }
+                }
+            }
+            Done::Step(index) => {
+                self.running.remove(&index);
+                if self.pending.remove(&index) {
+                    self.step(index, jobs);
+                }
+            }
+        }
+    }
+
+    fn changed(&mut self, paths: &[PathBuf], jobs: &mpsc::UnboundedSender<Done>) {
+        let layout = Arc::clone(&self.layout);
+        let mut publish = false;
+        let mut app = Vec::new();
+        let mut template = false;
+        let mut steps = BTreeSet::new();
+        for path in paths {
+            if path.starts_with(&layout.staging) {
+                publish = true;
+                continue;
+            }
+            if let Some(source) = &layout.assets
+                && path.starts_with(source)
+            {
+                if let Err(error) = assets::sync(source, &layout.staging, path) {
+                    eprintln!("sdo: {error:#}");
+                }
+                publish = true;
+                continue;
+            }
+            if let Ok(relative) = path.strip_prefix(&layout.root) {
+                for (index, globs) in &layout.steps {
+                    if globs.is_match(relative) {
+                        steps.insert(*index);
+                    }
+                }
+            }
+            if layout.is_app(path) {
+                app.push(path);
+                template |= layout.is_template(path);
+            }
+        }
+        if let Some(first) = app.first() {
+            let shown = first.strip_prefix(&layout.root).unwrap_or(first);
+            match app.len() {
+                1 => eprintln!("sdo: {} changed", shown.display()),
+                n => eprintln!("sdo: {} and {} more changed", shown.display(), n - 1),
+            }
+            self.dirty = true;
+        }
+        if publish {
+            match republish(
+                &layout.staging,
+                &layout.public,
+                assets::options(&self.project),
+            ) {
+                Ok(done) if done.changed => {
+                    eprintln!("sdo: republished the assets");
+                    self.shared.changed();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let failure = Failure {
+                        title: format!("Publishing the assets failed: {error}"),
+                        detail: String::new(),
+                    };
+                    eprintln!("sdo: {}", failure.title);
+                    self.shared.failed(failure);
+                }
+            }
+        }
+        for index in steps {
+            self.step(index, jobs);
+        }
+        if template && let Some(basis) = &self.basis {
+            let patches = layout.patches(basis);
+            let count = patches.len();
+            if self.shared.set_patches(patches) {
+                if count > 0 {
+                    eprintln!("sdo: showing {count} literal edit(s) until the rebuild");
+                }
+                self.shared.changed();
+            }
+        }
+    }
+
+    /// Runs a step's `dev` command, or runs it again once it finishes.
+    fn step(&mut self, index: usize, jobs: &mpsc::UnboundedSender<Done>) {
+        if !self.running.insert(index) {
+            self.pending.insert(index);
+            return;
+        }
+        let step = &self.project.config.steps[index];
+        let command = step
+            .dev
+            .as_deref()
+            .map(|c| assets::step_command(c, &self.layout.staging));
+        let Some(Ok(command)) = command else {
+            self.running.remove(&index);
+            return;
+        };
+        eprintln!("sdo: step {}: {command}", step.name);
+        let name = step.name.clone();
+        let mut shell = tokio::process::Command::new("sh");
+        shell
+            .arg("-c")
+            .arg(&command)
+            .current_dir(&self.layout.root)
+            .env("SANDO_ASSETS", &self.layout.staging)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        let jobs = jobs.clone();
+        tokio::spawn(async move {
+            match shell.status().await {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("sdo: step {name} failed ({status})"),
+                Err(error) => eprintln!("sdo: step {name} did not start: {error}"),
+            }
+            let _ = jobs.send(Done::Step(index));
+        });
+    }
+
+    fn crashed(&mut self, how: &str) {
+        let Some(instance) = self.current.take() else {
+            return;
+        };
+        self.shared.set_upstream(None);
+        self.shared.set_patches(Vec::new());
+        self.basis = None;
+        let failure = Failure {
+            title: format!("The app exited ({how})"),
+            detail: instance.output(),
+        };
+        eprintln!("sdo: {}", failure.title);
+        self.shared.failed(failure);
+        tokio::spawn(instance.stop());
+    }
+
+    async fn shutdown(&mut self) {
+        if let Some(instance) = self.current.take() {
+            instance.stop().await;
+        }
+        // Instances still starting, or still being stopped.
+        self.groups.kill();
+    }
+}
+
+/// The steps that watch on their own, running for the whole session. Each
+/// gets a pipe for stdin that is never written: a tool such as Tailwind's
+/// watch mode exits when its stdin closes, so it ends with `sdo` even when
+/// `sdo` is killed.
+struct Watching(Vec<(Pid, std::process::ChildStdin)>);
+
+impl Watching {
+    fn start(project: &Project, layout: &Layout) -> anyhow::Result<Self> {
+        let mut running = Vec::new();
+        for step in &project.config.steps {
+            let Some(command) = &step.watch else {
+                continue;
+            };
+            let command = assets::step_command(command, &layout.staging)?;
+            eprintln!("sdo: step {} (watching): {command}", step.name);
+            let mut child = std::process::Command::new("sh");
+            std::os::unix::process::CommandExt::process_group(&mut child, 0);
+            let mut child = child
+                .arg("-c")
+                .arg(&command)
+                .current_dir(&layout.root)
+                .env("SANDO_ASSETS", &layout.staging)
+                .stdin(Stdio::piped())
+                .spawn()
+                .with_context(|| format!("starting step {}", step.name))?;
+            let stdin = child.stdin.take().context("the step's stdin")?;
+            let pid = Pid::from_raw(i32::try_from(child.id()).context("the step's process id")?);
+            let name = step.name.clone();
+            std::thread::spawn(move || {
+                if let Ok(status) = child.wait()
+                    && !status.success()
+                {
+                    eprintln!("sdo: step {name} stopped ({status})");
+                }
+            });
+            running.push((pid, stdin));
+        }
+        Ok(Self(running))
+    }
+
+    fn stop(&mut self) {
+        for (group, _) in self.0.drain(..) {
+            let _ = killpg(group, Signal::SIGTERM);
+        }
+    }
+}
+
+/// `text` without ANSI escape sequences, for showing in a page.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            for d in chars.by_ref() {
+                if ('@'..='~').contains(&d) {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_sequences_are_removed_for_the_page() {
+        assert_eq!(
+            plain("\x1b[1m\x1b[38;5;9merror\x1b[0m: expected `;`"),
+            "error: expected `;`"
+        );
+    }
+}

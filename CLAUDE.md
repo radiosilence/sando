@@ -1,6 +1,6 @@
 # sando
 
-A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, crawls it into `dist/` and (later) reloads it. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
+A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, crawls it into `dist/`, and during development (`sdo dev`, issue #12) brings each change into the open pages in place. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
 
 The project follows the kōan standard (radiosilence/koan, `STANDARD.md`).
 
@@ -44,6 +44,11 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **The crawl writes only what answered 200**, follows no redirect, and clears `dist/` first.
 - **`sdo build` stops the app with SIGINT**, then SIGTERM, then SIGKILL, ten seconds apart: SIGTERM is a request to drain, which the standard answers by serving on for an ingress, and a finished crawl needs none of that.
 - **`sdo` is Unix-only**, for its signal handling; no Windows build is released.
+- **`sdo dev` swaps instances blue/green.** A new instance starts on a fresh port beside the running one, and the proxy switches only once it is ready; a failed build or start leaves the old one serving.
+- **Whether to rebuild or restart is cargo's answer.** Every change in a workspace package goes to `cargo build`; when it compiled nothing, the app is restarted from the same binary, so `sdo dev` needs no list of the files an app reads.
+- **A literal template patch is only a preview.** It is applied to documents the running app renders and replaced by the rebuilt app's own render. A tag change, a short literal that repeats, or a custom askama syntax waits for the rebuild instead.
+- **`/_sando/` is the proxy's.** The client, its event stream and the frame for non-HTML documents live there, never in the app, so they survive restarts and `sdo build`, which crawls the app directly, never sees them.
+- **The proxy injects only into whole documents**, never into a response to a Datastar request or a fragment, and passes event streams through unbuffered.
 
 ## Where things live
 
@@ -53,5 +58,6 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - `crates/sando/src/assets.rs`: `Assets` and its service; `manifest.rs`: the manifest's name and shape.
 - `crates/sando/src/pipeline/`: hashing and publishing (`mod.rs`), finding references in CSS and JSON (`rewrite.rs`), tests (`tests.rs`).
 - `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging, steps, publishing), `app.rs` (cargo build, launch, readiness, signals), `crawl.rs` (`sdo build`'s crawl).
-- `crates/sando-cli/tests/serve.rs` and `build.rs`: `sdo serve` and `sdo build`, end to end; `build.rs` also crawls sites served by Python's static file server. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
+- `crates/sando-cli/src/dev/`: `sdo dev`. `mod.rs` (the session: sorting changes, builds, swaps, steps), `proxy.rs` (forwarding, injection, the event stream), `instance.rs` (one running app), `cargo.rs` (the debug build and its diagnostics), `watch.rs` (watching what git does not ignore), `literal.rs` (literal template edits), `page.rs` (the HTML it writes), `client.js` (the browser side) and `idiomorph.js` (vendored, 0BSD).
+- `crates/sando-cli/tests/dev.rs`, `serve.rs` and `build.rs`: `sdo dev`, `sdo serve` and `sdo build`, end to end; `dev.rs` copies the example into a package of its own to edit it; `build.rs` also crawls sites served by Python's static file server. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
 - `examples/minimal/`: the example site.

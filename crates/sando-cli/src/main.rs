@@ -9,6 +9,7 @@
 mod app;
 mod assets;
 mod crawl;
+mod dev;
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -20,7 +21,8 @@ use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
 use sando::config::{Launch, Project};
 
-/// Where `sdo serve` listens when neither `--addr` nor `[serve].addr` says.
+/// Where `sdo dev` and `sdo serve` listen when neither `--addr` nor
+/// `Sando.toml` says.
 const DEFAULT_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 3000);
 
@@ -36,6 +38,7 @@ const STYLES: Styles = Styles::styled()
 
 const EXAMPLES: &str = "\
 Examples:
+  sdo dev                        Develop, with every change shown in the open pages
   sdo check                      Validate Sando.toml and show what it resolves to
   sdo build                      Prerender the site into dist/
   sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
@@ -63,6 +66,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Build and run the app behind a proxy that brings every change into the
+    /// open pages in place.
+    Dev {
+        /// The address to listen on, over `[dev].addr` (default 127.0.0.1:3000).
+        #[arg(long, value_name = "ADDR")]
+        addr: Option<SocketAddr>,
+    },
     /// Validate Sando.toml and show what it resolves to.
     Check,
     /// Build the assets and the app, and crawl the app into dist/.
@@ -127,6 +137,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut script);
             print(|out| out.write_all(&script))
+        }
+        Command::Dev { addr } => {
+            let (_, project) = discover()?;
+            let addr = addr.or(project.config.dev.addr).unwrap_or(DEFAULT_ADDR);
+            dev::run(project, addr)
         }
         Command::Check => {
             let (cwd, project) = discover()?;
@@ -232,7 +247,7 @@ mod cli_tests {
             &mut script,
         );
         let script = String::from_utf8(script).expect("a completion script is text");
-        for name in ["check", "build", "serve", "completions"] {
+        for name in ["dev", "check", "build", "serve", "completions"] {
             assert!(script.contains(name), "the zsh completions name {name}");
         }
     }

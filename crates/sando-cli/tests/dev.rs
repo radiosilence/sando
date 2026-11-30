@@ -1,0 +1,331 @@
+//! `sdo dev` end to end, on a copy of the example site: pages carry the
+//! client; a literal template edit shows before the rebuild; a compile error
+//! is reported while the previous app serves on; an asset is republished
+//! without a restart; a file the app is not compiled from restarts it; a
+//! document that is not HTML is framed; and Datastar's requests are left as
+//! they are.
+//!
+//! The copy is a package of its own, depending on sando by path and starting
+//! from the workspace's lockfile so it resolves the same versions. It builds
+//! into `target/e2e`, as the other end-to-end tests do, because the test's
+//! own cargo holds the workspace's target directory.
+
+use std::io::{BufRead as _, BufReader};
+use std::net::{SocketAddr, TcpListener};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// A cold debug build of the example and its dependencies, on a slow runner.
+const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
+/// A rebuild after an edit.
+const CHANGE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Stops sdo when the test ends, however it ends: SIGTERM, then SIGKILL.
+struct Guard(Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(None)) {
+            return;
+        }
+        Command::new("kill")
+            .args(["-TERM", &self.0.id().to_string()])
+            .status()
+            .ok();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            if !matches!(self.0.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+fn free_addr() -> SocketAddr {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("finding a free port")
+}
+
+/// The example as a package of its own in a temporary directory.
+fn site(workspace: &Path) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let example = workspace.join("examples/minimal");
+    for relative in [
+        "Sando.toml",
+        "build.rs",
+        "src/main.rs",
+        "templates/index.html",
+        "assets/style.css",
+        "assets/mark.svg",
+        "assets/robots.txt",
+        "locales/en-GB/messages.po",
+        "locales/de-DE/messages.po",
+        "locales/ar-EG/messages.po",
+    ] {
+        let target = dir.path().join(relative);
+        std::fs::create_dir_all(target.parent().expect("a parent")).expect("creating a directory");
+        std::fs::copy(example.join(relative), &target).expect("copying the example");
+    }
+    std::fs::copy(workspace.join("Cargo.lock"), dir.path().join("Cargo.lock"))
+        .expect("copying the lockfile");
+    let sando = workspace.join("crates/sando");
+    let sando = sando.to_str().expect("a UTF-8 path");
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        format!(
+            r#"[package]
+name = "minimal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+askama = "0.16"
+axum = {{ version = "0.8.9", default-features = false, features = ["http1", "tokio"] }}
+sando = {{ path = {sando:?}, default-features = false, features = ["listener", "assets"] }}
+tokio = {{ version = "1.54.1", features = ["macros", "rt-multi-thread", "signal"] }}
+
+[build-dependencies]
+sando = {{ path = {sando:?}, default-features = false, features = ["build"] }}
+"#
+        ),
+    )
+    .expect("writing Cargo.toml");
+    dir
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .into()
+}
+
+/// The status and body of a GET with `headers`.
+fn get(addr: SocketAddr, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    let mut request = agent().get(format!("http://{addr}{path}"));
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let mut response = request.call().expect("requesting a page");
+    let status = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .expect("reading the body");
+    (status, body)
+}
+
+/// Every status `/_sando/events` sends, as JSON.
+fn events(addr: SocketAddr) -> mpsc::Receiver<serde_json::Value> {
+    let (send, receive) = mpsc::channel();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let response = agent
+        .get(format!("http://{addr}/_sando/events"))
+        .call()
+        .expect("opening the event stream");
+    std::thread::spawn(move || {
+        let reader = BufReader::new(response.into_body().into_reader());
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(data) = line.strip_prefix("data:") {
+                let status = serde_json::from_str(data.trim()).expect("a status is JSON");
+                if send.send(status).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    receive
+}
+
+/// Waits for a status satisfying `want`.
+fn status(
+    events: &mpsc::Receiver<serde_json::Value>,
+    timeout: Duration,
+    what: &str,
+    want: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(status) if want(&status) => return status,
+            Ok(_) => continue,
+            Err(_) => panic!("no status where {what} within {timeout:?}; sdo's output is above"),
+        }
+    }
+}
+
+/// Waits for a line of sdo's output containing `text`.
+fn line(lines: &mpsc::Receiver<String>, text: &str, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match lines.recv_timeout(left) {
+            Ok(line) if line.contains(text) => return line,
+            Ok(_) => continue,
+            Err(_) => panic!("no line containing {text:?} within {timeout:?}; the output is above"),
+        }
+    }
+}
+
+fn generation(status: &serde_json::Value) -> String {
+    status["generation"]
+        .as_str()
+        .expect("a status names its generation")
+        .to_owned()
+}
+
+/// The href of the page's stylesheet.
+fn stylesheet(page: &str) -> String {
+    let start = page
+        .find("rel=\"stylesheet\" href=\"")
+        .expect("a stylesheet link")
+        + 23;
+    page[start..start + page[start..].find('"').expect("the end of the href")].to_owned()
+}
+
+#[test]
+fn dev_brings_each_kind_of_change_into_the_page() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = workspace.canonicalize().expect("the workspace");
+    let dir = site(&workspace);
+    let site = dir.path();
+    let addr = free_addr();
+
+    let mut sdo = Guard(
+        Command::new(env!("CARGO_BIN_EXE_sdo"))
+            .args(["dev", "--addr", &addr.to_string()])
+            .current_dir(site)
+            .env("CARGO_TARGET_DIR", workspace.join("target/e2e"))
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starting sdo"),
+    );
+    let stderr = sdo.0.stderr.take().expect("sdo's stderr");
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            eprintln!("{line}");
+            send.send(line).ok();
+        }
+    });
+    line(&lines, "sdo: serving", BUILD_TIMEOUT);
+
+    let (code, page) = get(addr, "/", &[]);
+    assert_eq!(code, 200, "{page}");
+    assert!(
+        page.contains(r#"<script type="module" src="/_sando/client.js"></script>"#),
+        "the page carries the client: {page}"
+    );
+    let events = events(addr);
+    let first = status(&events, CHANGE_TIMEOUT, "it says hello", |_| true);
+    assert!(first["failure"].is_null(), "nothing has failed: {first}");
+
+    // A literal edit: shown before the rebuild, then by the rebuilt app.
+    let template = site.join("templates/index.html");
+    let original = std::fs::read_to_string(&template).expect("reading the template");
+    let edited = original.replace("<nav>", r#"<nav class="edited">"#);
+    assert_ne!(edited, original, "the template has a <nav> to edit");
+    std::fs::write(&template, &edited).expect("editing the template");
+    line(&lines, "literal edit", CHANGE_TIMEOUT);
+    let (_, page) = get(addr, "/", &[]);
+    assert!(
+        page.contains(r#"<nav class="edited">"#),
+        "the edit shows before the rebuild: {page}"
+    );
+    line(&lines, "sdo: rebuilt", CHANGE_TIMEOUT);
+    let (_, page) = get(addr, "/de-DE/", &[]);
+    assert!(
+        page.contains(r#"<nav class="edited">"#),
+        "the rebuilt app renders the edit itself: {page}"
+    );
+
+    // A compile error: reported, while the last good app serves on.
+    let broken = edited.replace("{{ locale.name }}</h1>", "{{ no_such_field }}</h1>");
+    std::fs::write(&template, broken).expect("breaking the template");
+    let failed = status(&events, CHANGE_TIMEOUT, "a failure stands", |s| {
+        !s["failure"].is_null()
+    });
+    let detail = failed["failure"]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("no_such_field"),
+        "the compiler's error reaches the page: {failed}"
+    );
+    let (code, page) = get(addr, "/", &[]);
+    assert_eq!(code, 200, "the last good app still serves: {page}");
+
+    std::fs::write(&template, &edited).expect("fixing the template");
+    let fixed = status(&events, CHANGE_TIMEOUT, "the failure is over", |s| {
+        s["failure"].is_null() && !s["building"].as_bool().unwrap_or(true)
+    });
+    assert_ne!(generation(&fixed), generation(&first));
+
+    // An asset: republished under a new name, with no restart.
+    let (_, page) = get(addr, "/", &[]);
+    let before = stylesheet(&page);
+    let css = site.join("assets/style.css");
+    let mut text = std::fs::read_to_string(&css).expect("reading the stylesheet");
+    text.push_str("\nnav { color: rebeccapurple; }\n");
+    std::fs::write(&css, text).expect("editing the stylesheet");
+    line(&lines, "sdo: republished the assets", CHANGE_TIMEOUT);
+    let (_, page) = get(addr, "/", &[]);
+    assert_ne!(
+        stylesheet(&page),
+        before,
+        "the page links the new stylesheet"
+    );
+
+    // A file the app is not compiled from, as content read at startup is.
+    std::fs::write(site.join("notes.md"), "# Notes\n").expect("writing a content file");
+    line(&lines, "sdo: restarted", CHANGE_TIMEOUT);
+
+    // A document that is not HTML, opened in a tab, is framed.
+    let (code, page) = get(addr, "/robots.txt", &[("sec-fetch-dest", "document")]);
+    assert_eq!(code, 200);
+    assert!(
+        page.contains(r#"<iframe id="sando-frame" src="/_sando/raw/robots.txt">"#),
+        "{page}"
+    );
+    let (code, raw) = get(addr, "/_sando/raw/robots.txt", &[]);
+    assert_eq!(code, 200);
+    assert!(raw.contains("User-agent"), "{raw}");
+    let (_, plain) = get(addr, "/robots.txt", &[]);
+    assert!(
+        plain.contains("User-agent"),
+        "a fetch gets the file itself: {plain}"
+    );
+
+    // A Datastar request gets the app's response as it is.
+    let (_, page) = get(addr, "/", &[("datastar-request", "true")]);
+    assert!(!page.contains("/_sando/client.js"), "{page}");
+
+    Command::new("kill")
+        .args(["-TERM", &sdo.0.id().to_string()])
+        .status()
+        .expect("signalling sdo");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = sdo.0.try_wait().expect("checking on sdo") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "sdo did not stop on SIGTERM");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(status.success(), "stopping on SIGTERM is success: {status}");
+}

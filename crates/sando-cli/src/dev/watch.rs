@@ -1,0 +1,302 @@
+//! Watching the site: every directory under its root that git would not
+//! ignore, and the staging directory, which steps write to and which sits
+//! under the ignored `target/`.
+//!
+//! Directories are watched one by one rather than recursively, so an ignored
+//! tree costs nothing: inotify needs a watch for every directory, and
+//! `target/` alone can hold tens of thousands. A directory created later is
+//! watched when its creation is seen.
+//!
+//! Events arrive in bursts (an editor's save is a write, a rename and a
+//! metadata change), so they are gathered until the files have been quiet
+//! for [`QUIET`], and passed on as one batch of paths.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::Context as _;
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder, gitconfig_excludes_path};
+use notify::{EventKind, PathOp, RecommendedWatcher, Watcher as _};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+/// How long the files must be quiet before a batch is passed on.
+const QUIET: Duration = Duration::from_millis(40);
+/// The longest a batch waits for quiet, for a tool that writes continuously.
+const LONGEST: Duration = Duration::from_millis(300);
+
+/// Starts watching, returning batches of changed paths, each canonical.
+///
+/// `root` is watched as git sees it; `staging` is watched whole, ignore rules
+/// or not; `excluded` (the cargo target directory, `dist/`) is never watched,
+/// whatever git says.
+pub fn spawn(
+    root: &Path,
+    staging: &Path,
+    excluded: Vec<PathBuf>,
+) -> anyhow::Result<mpsc::UnboundedReceiver<Vec<PathBuf>>> {
+    let (raw, mut events) = mpsc::unbounded_channel();
+    let mut watcher = notify::recommended_watcher(move |event| {
+        let _ = raw.send(event);
+    })
+    .context("starting the file watcher")?;
+    let mut rules = Rules::new(root, staging, excluded);
+    let mut watched = HashSet::new();
+    let mut dirs = Vec::new();
+    rules.walk(root, &mut dirs);
+    rules.walk(staging, &mut dirs);
+    add(&mut watcher, &mut watched, dirs)?;
+
+    let (batches, receiver) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut warned = false;
+        while let Some(first) = events.recv().await {
+            let mut paths = BTreeSet::new();
+            collect(first, &mut paths, &mut warned);
+            let deadline = Instant::now() + LONGEST;
+            loop {
+                let wait = QUIET.min(deadline.saturating_duration_since(Instant::now()));
+                match tokio::time::timeout(wait, events.recv()).await {
+                    Ok(Some(event)) => collect(event, &mut paths, &mut warned),
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            let mut created = Vec::new();
+            for path in &paths {
+                if path.is_dir() && !watched.contains(path) && !rules.ignored(path, true) {
+                    rules.walk(path, &mut created);
+                }
+            }
+            if let Err(error) = add(&mut watcher, &mut watched, created) {
+                eprintln!("sdo: {error:#}");
+            }
+            let changed: Vec<_> = paths
+                .into_iter()
+                .filter(|path| !rules.ignored(path, path.is_dir()))
+                .collect();
+            if !changed.is_empty() && batches.send(changed).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(receiver)
+}
+
+fn add(
+    watcher: &mut RecommendedWatcher,
+    watched: &mut HashSet<PathBuf>,
+    dirs: Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    let dirs: Vec<_> = dirs
+        .into_iter()
+        .filter(|d| watched.insert(d.clone()))
+        .collect();
+    if dirs.is_empty() {
+        return Ok(());
+    }
+    watcher
+        .update_paths(dirs.into_iter().map(PathOp::watch_non_recursive).collect())
+        .map_err(|error| anyhow::anyhow!("watching {error:?}"))
+}
+
+fn collect(event: notify::Result<notify::Event>, paths: &mut BTreeSet<PathBuf>, warned: &mut bool) {
+    match event {
+        Ok(event) if !matches!(event.kind, EventKind::Access(_)) => paths.extend(event.paths),
+        Ok(_) => {}
+        Err(error) if !*warned => {
+            *warned = true;
+            eprintln!("sdo: the file watcher reported: {error}");
+        }
+        Err(_) => {}
+    }
+}
+
+/// What is not watched: git's ignore rules, hidden files and editors'
+/// temporary files, and the excluded directories; but never the staging
+/// directory.
+pub struct Rules {
+    root: PathBuf,
+    staging: PathBuf,
+    excluded: Vec<PathBuf>,
+    /// Each directory's `.gitignore`, by directory.
+    nested: BTreeMap<PathBuf, Gitignore>,
+    /// The repository's `info/exclude` and the user's global excludes file,
+    /// which apply below everything nested does.
+    repository: Option<(PathBuf, Gitignore)>,
+}
+
+impl Rules {
+    pub fn new(root: &Path, staging: &Path, excluded: Vec<PathBuf>) -> Self {
+        let mut rules = Self {
+            root: root.to_owned(),
+            staging: staging.to_owned(),
+            excluded,
+            nested: BTreeMap::new(),
+            repository: None,
+        };
+        // The repository may start above the root, and its ignore files there
+        // apply below it.
+        if let Some(top) = root.ancestors().find(|dir| dir.join(".git").exists()) {
+            for dir in root
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| dir.starts_with(top))
+            {
+                rules.load(dir);
+            }
+            let mut builder = GitignoreBuilder::new(top);
+            if let Some(exclude) = info_exclude(top) {
+                builder.add(exclude);
+            }
+            if let Some(global) = gitconfig_excludes_path() {
+                builder.add(global);
+            }
+            if let Ok(matcher) = builder.build() {
+                rules.repository = Some((top.to_owned(), matcher));
+            }
+        }
+        rules
+    }
+
+    fn load(&mut self, dir: &Path) {
+        let file = dir.join(".gitignore");
+        if file.is_file() {
+            self.nested.insert(dir.to_owned(), Gitignore::new(&file).0);
+        }
+    }
+
+    /// Every directory from `dir` down that is not ignored, loading the
+    /// ignore files found on the way.
+    fn walk(&mut self, dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        self.load(dir);
+        out.push(dir.to_owned());
+        for entry in entries.flatten() {
+            // A symbolic link is not followed: it leads out of the site, or
+            // back into it.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let path = entry.path();
+                if !self.ignored(&path, true) {
+                    self.walk(&path, out);
+                }
+            }
+        }
+    }
+
+    pub fn ignored(&self, path: &Path, is_dir: bool) -> bool {
+        if path.starts_with(&self.staging) {
+            return false;
+        }
+        if self.excluded.iter().any(|dir| path.starts_with(dir)) {
+            return true;
+        }
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return true;
+        };
+        if relative
+            .components()
+            .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            return true;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default();
+        // Vim's swap files and its write test, and backups ending in `~`.
+        if name.ends_with('~') || name.ends_with(".swp") || name.ends_with(".swx") || name == "4913"
+        {
+            return true;
+        }
+        for dir in path.ancestors().skip(1) {
+            if let Some(matcher) = self.nested.get(dir) {
+                match matcher.matched_path_or_any_parents(path, is_dir) {
+                    Match::Ignore(_) => return true,
+                    Match::Whitelist(_) => return false,
+                    Match::None => {}
+                }
+            }
+        }
+        match &self.repository {
+            Some((top, matcher)) if path.starts_with(top) => {
+                matches!(
+                    matcher.matched_path_or_any_parents(path, is_dir),
+                    Match::Ignore(_)
+                )
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The repository's `info/exclude`, for a `.git` directory or for a
+/// worktree's `.git` file, whose `gitdir` holds a `commondir`.
+fn info_exclude(top: &Path) -> Option<PathBuf> {
+    let git = top.join(".git");
+    let common = if git.is_dir() {
+        git
+    } else {
+        let text = std::fs::read_to_string(&git).ok()?;
+        let gitdir = top.join(text.strip_prefix("gitdir:")?.trim());
+        match std::fs::read_to_string(gitdir.join("commondir")) {
+            Ok(common) => gitdir.join(common.trim()),
+            Err(_) => gitdir,
+        }
+    };
+    let exclude = common.join("info/exclude");
+    exclude.is_file().then_some(exclude)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn site() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = dir.path();
+        std::fs::create_dir(root.join(".git")).expect("a repository");
+        for path in [
+            "src",
+            "target/sando/dev/assets",
+            "node_modules/x",
+            "content/drafts",
+        ] {
+            std::fs::create_dir_all(root.join(path)).expect("creating a directory");
+        }
+        std::fs::write(root.join(".gitignore"), "target\nnode_modules\n*.log\n")
+            .expect("writing .gitignore");
+        std::fs::write(root.join("content/.gitignore"), "drafts/\n").expect("writing .gitignore");
+        dir
+    }
+
+    #[test]
+    fn git_ignores_hidden_files_and_editor_files_are_not_watched_but_staging_is() {
+        let dir = site();
+        let root = dir.path();
+        let staging = root.join("target/sando/dev/assets");
+        let mut rules = Rules::new(root, &staging, vec![root.join("dist")]);
+        let mut dirs = Vec::new();
+        rules.walk(root, &mut dirs);
+
+        assert!(dirs.contains(&root.join("src")));
+        assert!(!dirs.iter().any(|d| d.starts_with(root.join("target"))));
+        assert!(
+            !dirs
+                .iter()
+                .any(|d| d.starts_with(root.join("node_modules")))
+        );
+        assert!(!dirs.contains(&root.join("content/drafts")), "{dirs:?}");
+        assert!(!dirs.iter().any(|d| d.starts_with(root.join(".git"))));
+
+        assert!(!rules.ignored(&root.join("src/main.rs"), false));
+        assert!(rules.ignored(&root.join("server.log"), false));
+        assert!(rules.ignored(&root.join("src/.main.rs.swp"), false));
+        assert!(rules.ignored(&root.join("src/main.rs~"), false));
+        assert!(rules.ignored(&root.join("dist/index.html"), false));
+        assert!(!rules.ignored(&staging.join("style.css"), false));
+    }
+}

@@ -6,10 +6,12 @@
 //!
 //! Steps write sources and the app reads published names, so the two are
 //! separate directories, and a step that runs again (as Tailwind's watch
-//! mode will under `sdo dev`) never finds a published file among its inputs.
+//! mode does under `sdo dev`) never finds a published file among its inputs.
 //! Both live under `target/sando/` beside the configuration, which Rust
-//! projects already ignore, and are rebuilt from nothing each time so a file
-//! deleted from the source cannot linger.
+//! projects already ignore. `sdo build` and `sdo serve` rebuild them from
+//! nothing each time, so a file deleted from the source cannot linger;
+//! `sdo dev` has a pair of its own under `target/sando/dev/`, so a build run
+//! beside it cannot empty the directory its app is reading.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,63 +22,110 @@ use sando::pipeline::{Options, publish};
 
 /// Stages and publishes the assets, returning the published directory.
 pub fn build(project: &Project) -> anyhow::Result<PathBuf> {
-    let staging = stage(project)?;
+    let staging = project.root.join("target/sando/assets");
+    stage(project, &staging)?;
     let published = project.root.join("target/sando/public");
+    let names = publish(&staging, &published, options(project))?;
+    eprintln!("sdo: published {} assets", names.len());
+    Ok(published)
+}
+
+/// How the configuration asks for the assets to be published.
+pub fn options(project: &Project) -> Options<'_> {
     let fixed = project
         .config
         .assets
         .as_ref()
         .map_or(&[][..], |a| a.fixed.as_slice());
-    let options = Options {
+    Options {
         fixed,
         origin: project.config.site.origin.as_deref(),
-    };
-    let names = publish(&staging, &published, options)?;
-    eprintln!("sdo: published {} assets", names.len());
-    Ok(published)
+    }
 }
 
-fn stage(project: &Project) -> anyhow::Result<PathBuf> {
-    let staging = project.root.join("target/sando/assets");
+/// Empties `staging`, copies `[assets].dir` into it and runs each step's
+/// `build` command there.
+pub fn stage(project: &Project, staging: &Path) -> anyhow::Result<()> {
     if staging.exists() {
-        std::fs::remove_dir_all(&staging)
+        std::fs::remove_dir_all(staging)
             .with_context(|| format!("clearing {}", staging.display()))?;
     }
-    std::fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
+    std::fs::create_dir_all(staging).with_context(|| format!("creating {}", staging.display()))?;
 
     if let Some(assets) = &project.config.assets {
-        copy_dir(&project.root.join(&assets.dir), &staging)?;
+        copy_dir(&project.root.join(&assets.dir), staging)?;
     }
 
-    let placeholder = quote(
-        staging
-            .to_str()
-            .context("the staging directory's path is not UTF-8")?,
-    );
     for step in &project.config.steps {
         let Some(command) = &step.build else {
             continue;
         };
-        let command = substitute(command, "assets", &placeholder);
+        let command = step_command(command, staging)?;
         eprintln!("sdo: step {}: {command}", step.name);
         let status = Command::new("sh")
             .arg("-c")
             .arg(&command)
             .current_dir(&project.root)
-            .env("SANDO_ASSETS", &staging)
+            .env("SANDO_ASSETS", staging)
             .status()
             .with_context(|| format!("starting step {}", step.name))?;
         if !status.success() {
             bail!("step {} failed ({status})", step.name);
         }
     }
-    Ok(staging)
+    Ok(())
+}
+
+/// A step's command with `{assets}` naming the staging directory.
+pub fn step_command(command: &str, staging: &Path) -> anyhow::Result<String> {
+    let placeholder = quote(
+        staging
+            .to_str()
+            .context("the staging directory's path is not UTF-8")?,
+    );
+    Ok(substitute(command, "assets", &placeholder))
 }
 
 /// `text` as one POSIX shell word: single quotes, inside which only a single
 /// quote needs escaping, closed and reopened around `\'`.
 fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// Brings one changed path under `[assets].dir` (`source`) into `staging`:
+/// a file is copied when its bytes differ from the staged copy, a directory
+/// is copied whole, and a path that no longer exists is removed.
+pub fn sync(source: &Path, staging: &Path, changed: &Path) -> anyhow::Result<()> {
+    let Ok(relative) = changed.strip_prefix(source) else {
+        return Ok(());
+    };
+    let target = staging.join(relative);
+    if changed.is_dir() {
+        std::fs::create_dir_all(&target)
+            .with_context(|| format!("creating {}", target.display()))?;
+        return copy_dir(changed, &target);
+    }
+    match std::fs::read(changed) {
+        Ok(bytes) => {
+            if std::fs::read(&target).ok().as_deref() == Some(bytes.as_slice()) {
+                return Ok(());
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            std::fs::write(&target, bytes).with_context(|| format!("writing {}", target.display()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match std::fs::remove_file(&target) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(error).with_context(|| format!("removing {}", target.display()))
+                }
+                _ => Ok(()),
+            }
+        }
+        Err(error) => Err(error).with_context(|| format!("reading {}", changed.display())),
+    }
 }
 
 fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
@@ -118,7 +167,8 @@ build = "touch {assets}/placeholder && touch \"$SANDO_ASSETS/variable\""
         )
         .expect("writing Sando.toml");
         let project = Project::discover(&root).expect("a valid configuration");
-        let staging = stage(&project).expect("the step runs");
+        let staging = root.join("target/sando/assets");
+        stage(&project, &staging).expect("the step runs");
         assert!(
             staging.join("placeholder").is_file(),
             "{{assets}} named the staging directory"

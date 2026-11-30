@@ -255,3 +255,38 @@ fn publishing_again_leaves_nothing_from_the_previous_run() {
         [names["b.png"].clone(), crate::manifest::FILE.to_owned()]
     );
 }
+
+#[test]
+fn republishing_keeps_earlier_names_and_says_whether_anything_changed() {
+    let out = tempfile::tempdir().expect("a temporary directory");
+    let fixed = vec!["robots.txt".to_owned()];
+    let options = Options {
+        fixed: &fixed,
+        origin: None,
+    };
+    let staging = staged(&[("style.css", "a {}"), ("robots.txt", "one")]);
+    let first = republish(staging.path(), out.path(), options).expect("the first run");
+    assert!(first.changed, "publishing into nothing is a change");
+
+    let again = republish(staging.path(), out.path(), options).expect("the same again");
+    assert!(!again.changed, "the same assets change nothing");
+
+    fs::write(staging.path().join("style.css"), "b {}").expect("editing the stylesheet");
+    let second = republish(staging.path(), out.path(), options).expect("the second run");
+    assert!(second.changed, "a new stylesheet is a change");
+    assert_ne!(first.manifest["style.css"], second.manifest["style.css"]);
+    assert_eq!(
+        read(out.path(), &first.manifest["style.css"]),
+        "a {}",
+        "a page rendered before still finds the stylesheet it links"
+    );
+    assert_eq!(read(out.path(), &second.manifest["style.css"]), "b {}");
+    let manifest: Manifest =
+        serde_json::from_str(&read(out.path(), crate::manifest::FILE)).expect("the manifest");
+    assert_eq!(manifest, second.manifest);
+
+    fs::write(staging.path().join("robots.txt"), "two").expect("editing a fixed asset");
+    let third = republish(staging.path(), out.path(), options).expect("the third run");
+    assert!(third.changed, "a fixed asset's new bytes are a change");
+    assert_eq!(read(out.path(), "robots.txt"), "two");
+}

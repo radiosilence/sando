@@ -185,9 +185,8 @@ pub struct Step {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dev {
-    /// Files the app reads at startup: a change restarts it without a rebuild.
-    #[serde(default)]
-    pub restart: Vec<String>,
+    /// Where `sdo dev` listens.
+    pub addr: Option<SocketAddr>,
 }
 
 #[derive(Debug, Default, Deserialize)]
