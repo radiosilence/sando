@@ -1,6 +1,6 @@
 # sando
 
-A toolchain for server-rendered sites written in Rust with [askama](https://github.com/askama-rs/askama). It follows Vite's model rather than Next's: the app is an ordinary binary that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/` and, in time, reloads it during development. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites written in Rust with [askama](https://github.com/askama-rs/askama). It follows Vite's model rather than Next's: the app is an ordinary binary that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
 ## Why
 
@@ -25,12 +25,39 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 
 | Command | Does |
 |---|---|
+| `sdo dev [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `--addr`, `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
 | `sdo build` | Publishes the assets, builds the app in release mode, runs it on a free loopback port and crawls it into `dist/` beside `Sando.toml`, then stops it with SIGINT (below). |
 | `sdo serve [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
 
-`sdo dev` is the next stage of the plan.
+## Developing
+
+`sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
+
+| Change | What happens |
+|---|---|
+| A template edit that changes only literal text: a class, some copy, a wrapper element | Shown at once, patched into the pages the running app renders, while cargo rebuilds. askama copies literal text into its output byte for byte, which is what makes the patch safe; the rebuilt app's own render replaces it. |
+| Anything cargo compiles: Rust, templates, `Sando.toml` | Rebuilt, started, switched to. `sdo` also reads `Sando.toml` again itself, restaging the assets and restarting the steps. |
+| Any other file that git does not ignore, beside `Sando.toml`, in the app's package or in a package it depends on by path (wherever that is): Typst or Markdown read at startup, catalogues, fonts | cargo reports nothing to compile, so the app is restarted from the same binary. No list of the files an app reads is needed. An app run by `[app].command` has no cargo to ask, and is rebuilt and restarted. |
+| An asset, or what a step writes into the staging directory | Republished; no restart. `sando::Assets` re-reads the manifest in a debug build. |
+| A file matching a step's `on` | The step's `dev` command runs; a `watch` command runs for the whole session and sees it itself. The file is the step's, so when cargo compiles nothing for it the app is left running. |
+
+While cargo builds, a bar sweeps across the top of each open page and a badge in its corner says so. Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A page a form's submission rendered is left as it is, since fetching its URL again would not render it. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
+
+The script and its event stream are same-origin, under `/_sando/`, which the proxy keeps for itself, so a policy of `script-src 'self'` and `connect-src 'self'` admits them. One tab holds the event stream and passes it to the others, since a browser opens at most six HTTP/1.1 connections to a host and every stream holds one. The proxy asks the app for uncompressed responses so it can inject the script, passes `text/event-stream` responses and upgraded connections (WebSockets) through as they arrive, leaves a response to a Datastar request (`datastar-request`) as it is, and sends a request without a body again when the instance it reached was stopped by a swap. `sdo build` crawls the app directly, so nothing of this reaches `dist/`.
+
+A step's `watch` command gets a stdin that is never written and closes when `sdo` exits, so a tool that stops on a closed stdin, as Tailwind's watch mode does, stops with `sdo` even when `sdo` is killed. `sdo dev` publishes into `target/sando/dev/`, so `sdo build` run beside it cannot empty the directory its app reads, and adds to it rather than starting afresh, so the app finds every file its last-read manifest names.
+
+A rebuild is mostly linking. With these settings blit, the first site on sando, rebuilds in about 1.7 s rather than 3.6 s and starts in 0.12 s rather than 2.3 s, which makes restarting for content nearly free; the cost is a longer first build:
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+```
 
 ## Assets
 
@@ -87,6 +114,16 @@ entries = ["/{locale}/", "/robots.txt"]
 [[steps]]                        # `{assets}` and $SANDO_ASSETS are the staging directory
 name = "tailwind"
 build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify"
+watch = "tailwindcss --input styles/app.css --output {assets}/style.css --watch"
+on = ["styles/**"]                # its inputs: a change runs no restart of the app
+
+[[steps]]
+name = "messages"
+dev = "cargo run --quiet --bin extract"   # run by sdo dev when a file matching `on` changes
+on = ["templates/**"]
+
+[dev]
+addr = "127.0.0.1:3000"
 
 [ext.cv]                         # the app's own table
 source = "content/cv.typ"
@@ -140,7 +177,7 @@ let stylesheet = assets.href("style.css");
 let app = router.fallback_service(assets.service());
 ```
 
-A debug build reads the manifest again when it changes, which is what lets `sdo dev` swap a stylesheet without restarting the app.
+A debug build reads the manifest again when it changes, which is what lets `sdo dev` publish a stylesheet under a new name without restarting the app.
 
 A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/minimal` is a whole site.
 
@@ -169,7 +206,7 @@ sdo completions fish > ~/.config/fish/completions/sdo.fish
 ```
 crates/sando/       the library: config (discovery, parsing, CLDR names), build (codegen),
                     listener, Assets, and the pipeline's hashing and rewriting
-crates/sando-cli/   the sdo binary; tests/ runs sdo serve and sdo build end to end
+crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
 examples/minimal/   a site on sando, which the end-to-end tests build, serve and crawl
 scripts/            changelog, versions and release
 changelog.d/        changelog fragments (CHANGELOG.md is generated)
@@ -177,7 +214,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the example under `sdo serve`.
+`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the example under `sdo dev`.
 
 ## Releasing
 

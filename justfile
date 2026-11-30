@@ -30,7 +30,7 @@ audit:
 
 # Run the example site with sdo, as a site using sando would.
 dev:
-    cd examples/minimal && cargo run -q -p sando-cli -- serve
+    cd examples/minimal && cargo run -q -p sando-cli -- dev
 
 # Fail unless every version states the one version the repository ships at.
 versions:

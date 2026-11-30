@@ -178,6 +178,10 @@ pub struct Step {
     pub watch: Option<String>,
     /// Run by `sdo dev` when a file matching `on` changes.
     pub dev: Option<String>,
+    /// The files the step reads, as globs from `Sando.toml`'s directory.
+    /// `sdo dev` runs `dev` when one changes, and does not restart the app
+    /// for one that cargo does not compile: Tailwind's input stylesheet is
+    /// the step's, not the app's.
     #[serde(default)]
     pub on: Vec<String>,
 }
@@ -185,9 +189,8 @@ pub struct Step {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dev {
-    /// Files the app reads at startup: a change restarts it without a rebuild.
-    #[serde(default)]
-    pub restart: Vec<String>,
+    /// Where `sdo dev` listens.
+    pub addr: Option<SocketAddr>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -463,9 +466,9 @@ fn check(config: &Config, root: &Path) -> Result<Launch, String> {
                 pattern::check(command, &["assets"], &format!("steps[{i}].{key}"))?;
             }
         }
-        if !step.on.is_empty() && step.dev.is_none() {
+        if !step.on.is_empty() && step.dev.is_none() && step.watch.is_none() {
             return Err(format!(
-                "steps[{i}].on: only for a `dev` command, which {:?} has not",
+                "steps[{i}].on: only for a `dev` or `watch` command, which {:?} has neither",
                 step.name
             ));
         }

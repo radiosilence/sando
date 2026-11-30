@@ -77,6 +77,94 @@ pub fn publish(
     out: &Path,
     options: Options<'_>,
 ) -> Result<Manifest, PipelineError> {
+    let done = resolve(staging, options)?;
+    if out.exists() {
+        std::fs::remove_dir_all(out).map_err(|source| PipelineError::Write {
+            path: out.to_owned(),
+            source,
+        })?;
+    }
+    let mut names = Manifest::new();
+    for (name, (published, body)) in &done {
+        write(&out.join(published), body)?;
+        names.insert(name.clone(), published.clone());
+    }
+    write_manifest(out, &names)?;
+    Ok(names)
+}
+
+/// What [`republish`] did.
+#[derive(Debug)]
+pub struct Republished {
+    pub manifest: Manifest,
+    /// Whether a published name, a fixed asset's bytes or the manifest
+    /// changed, which is when a page rendered before may be out of date.
+    pub changed: bool,
+}
+
+/// Publishes as [`publish`] does, into an `out` that may hold an earlier
+/// publication, for `sdo dev`. A hashed name is never removed: an app reads
+/// the new manifest only when it next looks, and until then serves the names
+/// the old one gave. A hashed name already there already has these bytes; a
+/// fixed asset and the manifest are replaced by renaming, so the app never
+/// reads half of one, and a fixed asset gone from the staging directory is
+/// removed.
+pub fn republish(
+    staging: &Path,
+    out: &Path,
+    options: Options<'_>,
+) -> Result<Republished, PipelineError> {
+    let done = resolve(staging, options)?;
+    let mut changed = false;
+    let mut names = Manifest::new();
+    for (name, (published, body)) in &done {
+        let path = out.join(published);
+        let current = if name == published {
+            std::fs::read(&path)
+                .ok()
+                .is_some_and(|bytes| bytes == *body)
+        } else {
+            path.is_file()
+        };
+        if !current {
+            replace(&path, body)?;
+            changed = true;
+        }
+        names.insert(name.clone(), published.clone());
+    }
+    let previous = std::fs::read_to_string(out.join(manifest::FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Manifest>(&text).ok());
+    // A hashed name that is gone names nothing; a fixed one would go on
+    // answering with what was removed, or with what is now hashed.
+    for (name, published) in previous.iter().flatten() {
+        if name == published && names.get(name) != Some(published) {
+            match std::fs::remove_file(out.join(published)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(PipelineError::Write {
+                        path: out.join(published),
+                        source: error,
+                    });
+                }
+                _ => changed = true,
+            }
+        }
+    }
+    if previous.as_ref() != Some(&names) {
+        write_manifest(out, &names)?;
+        changed = true;
+    }
+    Ok(Republished {
+        manifest: names,
+        changed,
+    })
+}
+
+/// Every staged asset's published name and body, references rewritten.
+fn resolve(
+    staging: &Path,
+    options: Options<'_>,
+) -> Result<BTreeMap<String, (String, Vec<u8>)>, PipelineError> {
     let mut sources = BTreeMap::new();
     walk(staging, staging, &mut sources)?;
     for name in options.fixed {
@@ -106,20 +194,7 @@ pub fn publish(
             });
         }
     }
-
-    if out.exists() {
-        std::fs::remove_dir_all(out).map_err(|source| PipelineError::Write {
-            path: out.to_owned(),
-            source,
-        })?;
-    }
-    let mut names = Manifest::new();
-    for (name, (published, body)) in &resolver.done {
-        write(&out.join(published), body)?;
-        names.insert(name.clone(), published.clone());
-    }
-    write_manifest(out, &names)?;
-    Ok(names)
+    Ok(resolver.done)
 }
 
 /// `logo.png` with these bytes becomes `logo.a1b2c3d4.png`: the first four
@@ -337,13 +412,25 @@ fn write(path: &Path, body: &[u8]) -> Result<(), PipelineError> {
     std::fs::write(path, body).map_err(failed)
 }
 
-/// Writes the manifest beside a temporary name and renames it into place,
-/// so an app re-reading it never sees half of one.
+/// Writes `body` beside `path` under a temporary name and renames it into
+/// place, so a reader never sees half of it.
+fn replace(path: &Path, body: &[u8]) -> Result<(), PipelineError> {
+    let file = path
+        .file_name()
+        .map(|f| f.to_string_lossy())
+        .unwrap_or_default();
+    let temporary = path.with_file_name(format!(".{file}.tmp"));
+    write(&temporary, body)?;
+    std::fs::rename(&temporary, path).map_err(|source| PipelineError::Write {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+/// Writes the manifest by renaming it into place, so an app re-reading it
+/// never sees half of one.
 pub fn write_manifest(out: &Path, names: &Manifest) -> Result<(), PipelineError> {
     let mut text = serde_json::to_string_pretty(names).unwrap_or_default();
     text.push('\n');
-    let temporary = out.join(format!(".{}.tmp", manifest::FILE));
-    write(&temporary, text.as_bytes())?;
-    let path = out.join(manifest::FILE);
-    std::fs::rename(&temporary, &path).map_err(|source| PipelineError::Write { path, source })
+    replace(&out.join(manifest::FILE), text.as_bytes())
 }
