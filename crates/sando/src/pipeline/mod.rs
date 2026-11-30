@@ -136,9 +136,9 @@ pub fn republish(
         .ok()
         .and_then(|text| serde_json::from_str::<Manifest>(&text).ok());
     // A hashed name that is gone names nothing; a fixed one would go on
-    // answering with what was removed.
+    // answering with what was removed, or with what is now hashed.
     for (name, published) in previous.iter().flatten() {
-        if name == published && !names.contains_key(name) {
+        if name == published && names.get(name) != Some(published) {
             match std::fs::remove_file(out.join(published)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(PipelineError::Write {

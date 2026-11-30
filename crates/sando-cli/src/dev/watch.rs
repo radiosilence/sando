@@ -29,11 +29,12 @@ const LONGEST: Duration = Duration::from_millis(300);
 
 /// Starts watching, returning batches of changed paths, each canonical.
 ///
-/// `root` is watched as git sees it; `staging` is watched whole, ignore rules
-/// or not; `excluded` (the cargo target directory, `dist/`) is never watched,
-/// whatever git says.
+/// Each of `roots` is watched as git sees it (the site, and a package the app
+/// depends on by path from elsewhere); `staging` is watched whole, ignore
+/// rules or not; `excluded` (the cargo target directory, `dist/`) is never
+/// watched, whatever git says.
 pub fn spawn(
-    root: &Path,
+    roots: &[PathBuf],
     staging: &Path,
     excluded: Vec<PathBuf>,
 ) -> anyhow::Result<mpsc::UnboundedReceiver<Vec<PathBuf>>> {
@@ -42,10 +43,12 @@ pub fn spawn(
         let _ = raw.send(event);
     })
     .context("starting the file watcher")?;
-    let mut rules = Rules::new(root, staging, excluded);
+    let mut rules = Rules::new(roots, staging, excluded);
     let mut watched = HashSet::new();
     let mut dirs = Vec::new();
-    rules.walk(root, &mut dirs);
+    for root in roots {
+        rules.walk(root, &mut dirs);
+    }
     rules.walk(staging, &mut dirs);
     add(&mut watcher, &mut watched, dirs)?;
 
@@ -139,34 +142,41 @@ fn collect(event: notify::Result<notify::Event>, paths: &mut BTreeSet<PathBuf>, 
 /// temporary files, and the excluded directories; but never the staging
 /// directory.
 pub struct Rules {
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     staging: PathBuf,
     excluded: Vec<PathBuf>,
     /// Each directory's `.gitignore`, by directory.
     nested: BTreeMap<PathBuf, Gitignore>,
-    /// The repository's `info/exclude` and the user's global excludes file,
-    /// which apply below everything nested does.
-    repository: Option<(PathBuf, Gitignore)>,
+    /// Each repository's `info/exclude` and the user's global excludes file,
+    /// by the repository's top directory, which apply below everything
+    /// nested does.
+    repositories: BTreeMap<PathBuf, Gitignore>,
 }
 
 impl Rules {
-    pub fn new(root: &Path, staging: &Path, excluded: Vec<PathBuf>) -> Self {
+    pub fn new(roots: &[PathBuf], staging: &Path, excluded: Vec<PathBuf>) -> Self {
         let mut rules = Self {
-            root: root.to_owned(),
+            roots: roots.to_vec(),
             staging: staging.to_owned(),
             excluded,
             nested: BTreeMap::new(),
-            repository: None,
+            repositories: BTreeMap::new(),
         };
-        // The repository may start above the root, and its ignore files there
-        // apply below it.
-        if let Some(top) = root.ancestors().find(|dir| dir.join(".git").exists()) {
+        for root in roots {
+            // The repository may start above the root, and its ignore files
+            // there apply below it.
+            let Some(top) = root.ancestors().find(|dir| dir.join(".git").exists()) else {
+                continue;
+            };
             for dir in root
                 .ancestors()
                 .skip(1)
                 .take_while(|dir| dir.starts_with(top))
             {
                 rules.load(dir);
+            }
+            if rules.repositories.contains_key(top) {
+                continue;
             }
             let mut builder = GitignoreBuilder::new(top);
             if let Some(exclude) = info_exclude(top) {
@@ -176,7 +186,7 @@ impl Rules {
                 builder.add(global);
             }
             if let Ok(matcher) = builder.build() {
-                rules.repository = Some((top.to_owned(), matcher));
+                rules.repositories.insert(top.to_owned(), matcher);
             }
         }
         rules
@@ -216,7 +226,12 @@ impl Rules {
         if self.excluded.iter().any(|dir| path.starts_with(dir)) {
             return true;
         }
-        let Ok(relative) = path.strip_prefix(&self.root) else {
+        let Some(relative) = self
+            .roots
+            .iter()
+            .filter_map(|root| path.strip_prefix(root).ok())
+            .min_by_key(|relative| relative.components().count())
+        else {
             return true;
         };
         if relative
@@ -243,15 +258,15 @@ impl Rules {
                 }
             }
         }
-        match &self.repository {
-            Some((top, matcher)) if path.starts_with(top) => {
+        self.repositories
+            .iter()
+            .filter(|(top, _)| path.starts_with(top))
+            .any(|(_, matcher)| {
                 matches!(
                     matcher.matched_path_or_any_parents(path, is_dir),
                     Match::Ignore(_)
                 )
-            }
-            _ => false,
-        }
+            })
     }
 }
 
@@ -300,7 +315,7 @@ mod tests {
         let dir = site();
         let root = dir.path();
         let staging = root.join("target/sando/dev/assets");
-        let mut rules = Rules::new(root, &staging, vec![root.join("dist")]);
+        let mut rules = Rules::new(&[root.to_owned()], &staging, vec![root.join("dist")]);
         let mut dirs = Vec::new();
         rules.walk(root, &mut dirs);
 

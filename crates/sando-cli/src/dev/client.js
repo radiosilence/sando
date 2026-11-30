@@ -15,6 +15,9 @@ let served = meta("sando-scripts");
 // sdo's own page: "down" while no app runs, "unanswered" when the app did
 // not answer this request.
 const statusPage = meta("sando-page");
+// A page a form's submission rendered: fetching its URL again would not
+// render it, so it is left as it is.
+const fromForm = meta("sando-form") != null;
 // A document that is not HTML is shown in a frame, which reloads.
 let frame = document.getElementById("sando-frame");
 
@@ -92,6 +95,7 @@ async function refresh(generation) {
 async function update() {
   if (statusPage) return reload();
   if (frame) return reframe();
+  if (fromForm) return;
   const response = await fetch(location.href, { cache: "no-store" });
   const type = response.headers.get("content-type") ?? "";
   if (response.redirected || !type.startsWith("text/html")) return reload();

@@ -45,15 +45,23 @@ pub struct Instance {
     groups: Groups,
 }
 
-/// The process groups of every instance started and not yet stopped, so
-/// that one still starting, or still being stopped, when `sdo dev` exits is
-/// stopped too.
+/// Process groups started and not yet stopped (instances, steps' `dev`
+/// commands), so that what is still running when `sdo dev` exits is stopped
+/// too.
 #[derive(Clone, Default)]
 pub struct Groups(Arc<Mutex<HashSet<Pid>>>);
 
 impl Groups {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<Pid>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn add(&self, group: Pid) {
+        self.lock().insert(group);
+    }
+
+    pub fn remove(&self, group: Pid) {
+        self.lock().remove(&group);
     }
 
     /// SIGTERM to each group left.
@@ -102,7 +110,7 @@ impl Instance {
             .and_then(|id| i32::try_from(id).ok())
             .map(Pid::from_raw)
             .ok_or_else(|| failed("The app exited as it started".into(), String::new()))?;
-        groups.lock().insert(group);
+        groups.add(group);
         let output = Tail::default();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
@@ -190,14 +198,14 @@ impl Instance {
     /// nothing routes to it any more.
     pub async fn stop(mut self, first: Signal) {
         for signal in [first, Signal::SIGTERM, Signal::SIGKILL] {
-            let _ = killpg(self.group, signal);
+            signal_group(self.group, signal);
             let ended = self.exited.wait_for(Option::is_some);
             if tokio::time::timeout(STOP_TIMEOUT, ended).await.is_ok() {
                 break;
             }
         }
         signal_group(self.group, Signal::SIGTERM);
-        self.groups.lock().remove(&self.group);
+        self.groups.remove(self.group);
     }
 }
 

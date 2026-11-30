@@ -294,6 +294,8 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     );
     let datastar = parts.headers.contains_key("datastar-request");
     let head = parts.method == Method::HEAD;
+    // A page a form's POST rendered cannot be fetched again by its URL.
+    let from_form = !matches!(parts.method, Method::GET | Method::HEAD);
     let navigation = parts.method == Method::GET
         && parts
             .headers
@@ -378,20 +380,37 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.starts_with("text/html"));
     if html && !datastar && !head {
-        let bytes = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(error) => {
-                return status_page(
-                    &shared,
-                    page::Status::Unanswered,
-                    "The app did not answer",
-                    &format!("Reading its response failed: {error}"),
-                );
+        // Read only as much as it takes to tell a document from a fragment,
+        // so a fragment streamed in parts passes through as it arrives.
+        let mut body = body;
+        let mut start = Vec::new();
+        while !decided(&start) {
+            match body.frame().await {
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        start.extend_from_slice(&data);
+                    }
+                }
+                Some(Err(error)) => return unread(&shared, &error),
+                None => break,
             }
+        }
+        if !page::is_document(&start) {
+            let first = stream::once(async move { Ok(bytes::Bytes::from(start)) });
+            return Response::from_parts(
+                parts,
+                Body::from_stream(first.chain(body.into_data_stream())),
+            );
+        }
+        let rest = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(error) => return unread(&shared, &error),
         };
+        start.extend_from_slice(&rest);
+        let bytes = start;
         let text = match std::str::from_utf8(&bytes) {
-            Ok(text) if page::is_document(&bytes) => text,
-            _ => return Response::from_parts(parts, Body::from(bytes)),
+            Ok(text) => text,
+            Err(_) => return Response::from_parts(parts, Body::from(bytes)),
         };
         let patches = shared
             .patches
@@ -399,7 +418,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let patched = literal::apply(text, &patches);
-        let injected = page::inject(&patched, &shared.generation());
+        let injected = page::inject(&patched, &shared.generation(), from_form);
         parts.headers.remove(header::CONTENT_LENGTH);
         parts.headers.remove(header::ETAG);
         parts.headers.remove(header::LAST_MODIFIED);
@@ -431,6 +450,26 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     }
 
     Response::from_parts(parts, Body::new(body))
+}
+
+/// Whether enough of a body has arrived for [`page::is_document`] to answer:
+/// fourteen bytes past any byte order mark and leading whitespace, or a
+/// first byte that cannot open a document.
+fn decided(start: &[u8]) -> bool {
+    let start = start.strip_prefix(b"\xef\xbb\xbf").unwrap_or(start);
+    match start.iter().position(|b| !b.is_ascii_whitespace()) {
+        Some(at) => start[at] != b'<' || start.len() - at >= 14,
+        None => false,
+    }
+}
+
+fn unread(shared: &Shared, error: &hyper::Error) -> Response {
+    status_page(
+        shared,
+        page::Status::Unanswered,
+        "The app did not answer",
+        &format!("Reading its response failed: {error}"),
+    )
 }
 
 fn status_page(shared: &Shared, kind: page::Status, title: &str, message: &str) -> Response {
@@ -476,6 +515,15 @@ mod tests {
         });
         tokio::spawn(async move { axum::serve(listener, app).await });
         addr
+    }
+
+    #[test]
+    fn a_body_is_read_only_until_a_document_can_be_told_from_a_fragment() {
+        assert!(!decided(b""));
+        assert!(!decided(b"\n  <!doc"), "too little to tell");
+        assert!(decided(b"\n  <!doctype html>"));
+        assert!(decided(b"<div id=\"feed\">"), "long enough to tell");
+        assert!(decided(b"data"), "not markup at all");
     }
 
     #[tokio::test]

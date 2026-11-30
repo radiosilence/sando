@@ -306,4 +306,21 @@ fn republishing_keeps_earlier_names_and_says_whether_anything_changed() {
         !out.path().join("robots.txt").exists(),
         "a removed fixed asset is no longer published"
     );
+
+    fs::write(staging.path().join("robots.txt"), "three").expect("restoring the asset");
+    republish(staging.path(), out.path(), options).expect("published fixed again");
+    let fifth = republish(
+        staging.path(),
+        out.path(),
+        Options {
+            fixed: &fixed_none,
+            origin: None,
+        },
+    )
+    .expect("published hashed");
+    assert_ne!(fifth.manifest["robots.txt"], "robots.txt");
+    assert!(
+        !out.path().join("robots.txt").exists(),
+        "an asset no longer fixed leaves no copy at its fixed name"
+    );
 }

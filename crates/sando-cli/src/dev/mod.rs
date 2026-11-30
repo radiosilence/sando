@@ -72,7 +72,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     }
     prepare(&project, &layout).await?;
     let watching = Watching::start(&project, &layout)?;
-    let changes = watch::spawn(&layout.watch, &layout.staging, layout.excluded.clone())?;
+    let changes = watch::spawn(&layout.roots, &layout.staging, layout.excluded.clone())?;
     let shared = Arc::new(Shared::new());
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
     eprintln!("sdo: building, then serving http://{}", probe_addr(addr));
@@ -91,6 +91,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         running: HashSet::new(),
         pending: HashSet::new(),
         groups: instance::Groups::default(),
+        step_groups: instance::Groups::default(),
         watching,
     };
     let outcome = tokio::select! {
@@ -123,16 +124,15 @@ struct Layout {
     root: PathBuf,
     /// `Sando.toml`, which sdo reads again when it changes.
     config: PathBuf,
-    /// What is watched: the site, or the cargo workspace around it, whose
-    /// other packages it may depend on by path.
-    watch: PathBuf,
+    /// What is watched: the site, or the cargo workspace around it, and any
+    /// package the app depends on by path from outside those.
+    roots: Vec<PathBuf>,
     /// `[assets].dir`.
     assets: Option<PathBuf>,
     staging: PathBuf,
     public: PathBuf,
-    /// The directories the app is built from or reads as it runs: its cargo
-    /// package and the packages it depends on by path, or the whole site for
-    /// an app cargo does not build.
+    /// The directories the app is built from or reads as it runs: the site's
+    /// own, its cargo package and the packages it depends on by path.
     app: Vec<PathBuf>,
     /// Files outside those that the build reads.
     files: Vec<PathBuf>,
@@ -262,10 +262,21 @@ impl Layout {
                         }
                     }
                 }
+                // What sits beside Sando.toml (catalogues, content an
+                // `[ext]` table names) is the site's, wherever its package is.
+                if !app.iter().any(|dir| root.starts_with(dir)) {
+                    app.push(root.clone());
+                }
                 app
             }
             Launch::Command { .. } => vec![root.clone()],
         };
+        let mut roots = vec![watch];
+        for dir in &app {
+            if !roots.iter().any(|root| dir.starts_with(root)) {
+                roots.push(dir.clone());
+            }
+        }
         let files: Vec<_> = files
             .iter()
             .map(|f| canonical(f).unwrap_or_else(|_| f.clone()))
@@ -309,7 +320,7 @@ impl Layout {
         Ok(Self {
             root,
             config,
-            watch,
+            roots,
             assets,
             staging,
             public,
@@ -413,6 +424,8 @@ struct Session {
     pending: HashSet<String>,
     /// Every instance's process group not yet stopped, for shutdown.
     groups: instance::Groups,
+    /// The process group of every step's `dev` command still running.
+    step_groups: instance::Groups,
     /// The steps' `watch` commands.
     watching: Watching,
 }
@@ -508,6 +521,15 @@ impl Session {
     fn build(&mut self, jobs: &mpsc::UnboundedSender<Done>) {
         self.dirty = false;
         let restart = std::mem::take(&mut self.restart);
+        // An app cargo does not build cannot say whether it compiled
+        // anything, so a change only steps read does not reach it at all.
+        if !restart
+            && self.current.is_some()
+            && matches!(self.project.launch, Launch::Command { .. })
+        {
+            eprintln!("sdo: nothing to restart");
+            return;
+        }
         self.busy = true;
         self.shared.building();
         let snapshot = self.layout.snapshot();
@@ -735,10 +757,27 @@ impl Session {
             .current_dir(&self.layout.root)
             .env("SANDO_ASSETS", &self.layout.staging)
             .stdin(Stdio::null())
-            .kill_on_drop(true);
-        let jobs = jobs.clone();
+            .process_group(0);
+        let (jobs, groups) = (jobs.clone(), self.step_groups.clone());
         tokio::spawn(async move {
-            match shell.status().await {
+            let ended = match shell.spawn() {
+                Ok(mut child) => {
+                    let group = child
+                        .id()
+                        .and_then(|id| i32::try_from(id).ok())
+                        .map(Pid::from_raw);
+                    if let Some(group) = group {
+                        groups.add(group);
+                    }
+                    let status = child.wait().await;
+                    if let Some(group) = group {
+                        groups.remove(group);
+                    }
+                    status
+                }
+                Err(error) => Err(error),
+            };
+            match ended {
                 Ok(status) if status.success() => {}
                 Ok(status) => eprintln!("sdo: step {name} failed ({status})"),
                 Err(error) => eprintln!("sdo: step {name} did not start: {error}"),
@@ -768,8 +807,10 @@ impl Session {
         if let Some(instance) = self.current.take() {
             instance.stop(signal).await;
         }
-        // Instances still starting, or still being stopped.
+        // Instances still starting, or still being stopped, and steps' `dev`
+        // commands still running.
         self.groups.kill();
+        self.step_groups.kill();
     }
 }
 
@@ -780,37 +821,50 @@ impl Session {
 struct Watching(Vec<(Pid, std::process::ChildStdin)>);
 
 impl Watching {
+    /// Starts every step's `watch` command, or none: those already started
+    /// are stopped if a later one cannot be.
     fn start(project: &Project, layout: &Layout) -> anyhow::Result<Self> {
-        let mut running = Vec::new();
+        let mut started = Self(Vec::new());
         for step in &project.config.steps {
             let Some(command) = &step.watch else {
                 continue;
             };
-            let command = assets::step_command(command, &layout.staging)?;
-            eprintln!("sdo: step {} (watching): {command}", step.name);
-            let mut child = std::process::Command::new("sh");
-            std::os::unix::process::CommandExt::process_group(&mut child, 0);
-            let mut child = child
-                .arg("-c")
-                .arg(&command)
-                .current_dir(&layout.root)
-                .env("SANDO_ASSETS", &layout.staging)
-                .stdin(Stdio::piped())
-                .spawn()
-                .with_context(|| format!("starting step {}", step.name))?;
-            let stdin = child.stdin.take().context("the step's stdin")?;
-            let pid = Pid::from_raw(i32::try_from(child.id()).context("the step's process id")?);
-            let name = step.name.clone();
-            std::thread::spawn(move || {
-                if let Ok(status) = child.wait()
-                    && !status.success()
-                {
-                    eprintln!("sdo: step {name} stopped ({status})");
-                }
-            });
-            running.push((pid, stdin));
+            if let Err(error) = started.add(&step.name, command, layout) {
+                started.stop();
+                return Err(error);
+            }
         }
-        Ok(Self(running))
+        Ok(started)
+    }
+
+    fn add(&mut self, name: &str, command: &str, layout: &Layout) -> anyhow::Result<()> {
+        let command = assets::step_command(command, &layout.staging)?;
+        eprintln!("sdo: step {name} (watching): {command}");
+        let mut child = std::process::Command::new("sh");
+        std::os::unix::process::CommandExt::process_group(&mut child, 0);
+        let mut child = child
+            .arg("-c")
+            .arg(&command)
+            .current_dir(&layout.root)
+            .env("SANDO_ASSETS", &layout.staging)
+            .stdin(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("starting step {name}"))?;
+        let pid = Pid::from_raw(i32::try_from(child.id()).context("the step's process id")?);
+        let Some(stdin) = child.stdin.take() else {
+            let _ = killpg(pid, Signal::SIGTERM);
+            anyhow::bail!("step {name} started without a stdin");
+        };
+        let name = name.to_owned();
+        std::thread::spawn(move || {
+            if let Ok(status) = child.wait()
+                && !status.success()
+            {
+                eprintln!("sdo: step {name} stopped ({status})");
+            }
+        });
+        self.0.push((pid, stdin));
+        Ok(())
     }
 
     fn stop(&mut self) {

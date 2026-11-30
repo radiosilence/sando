@@ -25,11 +25,17 @@ pub fn is_document(body: &[u8]) -> bool {
 
 /// The tags every page carries: the generation of the app that rendered it,
 /// so a page served just before a switch catches up; a digest of the
-/// scripts it was served with, so a change to them reloads the page; and the
-/// client.
-fn tags(generation: &str, scripts: u64) -> String {
+/// scripts it was served with, so a change to them reloads the page; whether
+/// a form's submission rendered it, so it is not fetched again by its URL;
+/// and the client.
+fn tags(generation: &str, scripts: u64, from_form: bool) -> String {
+    let form = if from_form {
+        r#"<meta name="sando-form" content="">"#
+    } else {
+        ""
+    };
     format!(
-        r#"<meta name="sando-generation" content="{generation}"><meta name="sando-scripts" content="{scripts:016x}"><script type="module" src="{CLIENT}"></script>"#
+        r#"<meta name="sando-generation" content="{generation}"><meta name="sando-scripts" content="{scripts:016x}">{form}<script type="module" src="{CLIENT}"></script>"#
     )
 }
 
@@ -116,7 +122,7 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
 
 /// `html` with the tags at the end of its head, or failing that at the start
 /// of its body, or at its start.
-pub fn inject(html: &str, generation: &str) -> String {
+pub fn inject(html: &str, generation: &str, from_form: bool) -> String {
     let lower = html.to_ascii_lowercase();
     let at = lower
         .find("</head")
@@ -127,7 +133,7 @@ pub fn inject(html: &str, generation: &str) -> String {
         .unwrap_or(0);
     let mut out = String::with_capacity(html.len() + 220);
     out.push_str(&html[..at]);
-    out.push_str(&tags(generation, scripts(html)));
+    out.push_str(&tags(generation, scripts(html), from_form));
     out.push_str(&html[at..]);
     out
 }
@@ -141,7 +147,7 @@ pub const RAW: &str = "/_sando/raw";
 /// runs here and reloads the frame on each change.
 pub fn frame(target: &str, generation: &str) -> String {
     let target = escape(target);
-    let tags = tags(generation, 0);
+    let tags = tags(generation, 0, false);
     format!(
         r#"<!doctype html>
 <html>
@@ -177,7 +183,7 @@ pub fn status(kind: Status, title: &str, message: &str, generation: &str) -> Str
         Status::Down => "down",
         Status::Unanswered => "unanswered",
     };
-    let tags = tags(generation, 0);
+    let tags = tags(generation, 0, false);
     format!(
         r#"<!doctype html>
 <html lang="en">
@@ -228,6 +234,7 @@ mod tests {
         let page = inject(
             "<!doctype html><HTML><Head><title>t</title></HEAD><body></body>",
             "g1",
+            false,
         );
         assert!(
             page.contains(r#"<title>t</title><meta name="sando-generation" content="g1"><meta name="sando-scripts" content=""#),
@@ -241,7 +248,11 @@ mod tests {
 
     #[test]
     fn without_a_head_the_tags_open_the_body() {
-        let page = inject("<!doctype html><body class=\"x\"><p>hi</p></body>", "g1");
+        let page = inject(
+            "<!doctype html><body class=\"x\"><p>hi</p></body>",
+            "g1",
+            false,
+        );
         assert!(
             page.starts_with(r#"<!doctype html><body class="x"><meta name="sando-generation""#),
             "{page}"
