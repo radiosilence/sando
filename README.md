@@ -210,7 +210,7 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 - **It reads the manifest again when the file changes.** `sdo dev` publishes a changed stylesheet under its new name without restarting the app, so an app that keeps the first manifest goes on linking the old stylesheet.
 - **It answers `[app].ready`** once it can take traffic, and stops on SIGINT and SIGTERM.
 
-Under `sdo dev`, no cargo can say whether a change compiled anything, so every change under the directory `Sando.toml` is in, other than what git ignores and what a step claims with `on`, runs `[app].build` and restarts the app, beside the running one as always. The literal template preview works as it does with askama for templates in `templates/` that use its delimiters, `{{ }}`, `{% %}` and `{# #}`, as Jinja and Go's `html/template` do: both copy a template's literal text into the page unchanged, which is what makes patching it in safe.
+Under `sdo dev` there is no cargo to say whether a change compiled anything, so every change under the directory `Sando.toml` is in runs `[app].build` and restarts the app, beside the running one as always. The exceptions are what git ignores, the assets, which are republished, and what a step claims with `on`. The literal template preview works as it does with askama for templates in `templates/` that use its delimiters, `{{ }}`, `{% %}` and `{# #}`, as Jinja and Go's `html/template` do: both copy a template's literal text into the page unchanged, which is what makes patching it in safe.
 
 `sando::build::configure()` and the constants it generates are Rust's alone. An app in another language reads what it needs from `Sando.toml` itself, and derives no locale names.
 
