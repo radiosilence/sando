@@ -14,6 +14,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod stub;
+
+use stub::Stub;
+
 /// A cold release build of the example and its dependencies, on a slow runner.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -304,10 +308,14 @@ fn an_app_that_fails_readiness_has_its_group_stopped() {
 
 #[test]
 fn whatever_the_app_leaves_behind_is_stopped_after_it_exits() {
-    // Python's standard library is the shortest portable HTTP server: it
-    // answers the readiness probe, then exits.
-    let server = "import http.server as h, os; host, port = os.environ['SANDO_ADDR'].rsplit(':', 1); h.HTTPServer((host, int(port)), h.SimpleHTTPRequestHandler).handle_request()";
-    let site = command_site(&format!("{}exec python3 -c \"{server}\"", straggler("")));
+    // The stand-in answers the readiness probe, then exits.
+    let app = Stub {
+        once: true,
+        ..Stub::default()
+    }
+    .command();
+    let site = command_site(&format!("{}{app}", straggler("")));
+    std::fs::write(site.path().join("index.html"), "Home").expect("writing a page");
     let (mut sdo, lines) = serve(site.path(), free_addr());
     expect_line(&lines, "sdo: serving", Duration::from_secs(10));
     let status = exit_within(&mut sdo, Duration::from_secs(10));

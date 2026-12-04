@@ -1,6 +1,6 @@
 # sando
 
-A toolchain for server-rendered sites written in Rust with [askama](https://github.com/askama-rs/askama). It follows Vite's model rather than Next's: the app is an ordinary binary that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
 ## Why
 
@@ -16,6 +16,8 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 |---|---|
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
+
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript.
 
 `sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -80,6 +82,12 @@ Steps write sources and the app reads published names, so they are separate dire
 - **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
 
 sando cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
+
+## Deploying
+
+A prerendered site is the files in `dist/`, which any static host serves. [nano-web](https://github.com/radiosilence/nano-web) serves them from memory, compressed ahead of time: an image `FROM ghcr.io/radiosilence/nano-web` with `dist/` copied into `/public`.
+
+A site that renders on request runs the app as `sdo serve` does: with `SANDO_ADDR`, or a socket passed by `LISTEN_FDS`, and with `SANDO_ASSETS` naming a copy of the assets `sdo build` published into `target/sando/public/`.
 
 ## Sando.toml
 
@@ -183,6 +191,29 @@ A constant exists only when `Sando.toml` sets what it holds, so code that uses `
 
 Derivation runs only in the build script, and the display names it uses are ICU4X's unstable `icu_locale::names`, so sando pins ICU4X exactly. A change there costs sando a fix, never a running site a change.
 
+## Other languages
+
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site four ways, each with a README covering its setup, and CI builds every one with `sdo build`:
+
+| Example | Stack | Under `sdo dev` |
+|---|---|---|
+| `minimal` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
+| `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
+| `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
+| `hono` | TypeScript: Hono on Node, which runs the TypeScript as it is | a restart; the page is written in code, so nothing shows before it |
+
+`[app].command` runs the server through `sh`, from the directory `Sando.toml` is in, and `[app].build`, when set, runs before it. What the library does for a Rust app, an app in another language does for itself, in a few dozen lines that each example has:
+
+- **It binds `SANDO_ADDR`**, a `host:port` whose IPv6 host is in brackets.
+- **It links an asset by its published name.** `sando-manifest.json` in `SANDO_ASSETS` is a JSON object from each source name to the name it was published under, so `style.css` is linked as `/` and its published name, `/style.1a2b3c4d.css`.
+- **It serves each published name from `SANDO_ASSETS`.** A published name that differs from its source name carries a hash and is served with `public, max-age=31536000, immutable`; one that does not is fixed, and is served for an hour. Anything else, the manifest included, is not found.
+- **It reads the manifest again when the file changes.** `sdo dev` publishes a changed stylesheet under its new name without restarting the app, so an app that keeps the first manifest goes on linking the old stylesheet.
+- **It answers `[app].ready`** once it can take traffic, and stops on SIGINT and SIGTERM.
+
+Under `sdo dev`, no cargo can say whether a change compiled anything, so every change under the directory `Sando.toml` is in, other than what git ignores and what a step claims with `on`, runs `[app].build` and restarts the app, beside the running one as always. The literal template preview works as it does with askama for templates in `templates/` that use its delimiters, `{{ }}`, `{% %}` and `{# #}`, as Jinja and Go's `html/template` do: both copy a template's literal text into the page unchanged, which is what makes patching it in safe.
+
+`sando::build::configure()` and the constants it generates are Rust's alone. An app in another language reads what it needs from `Sando.toml` itself, and derives no locale names.
+
 ## Installing
 
 ```sh
@@ -208,13 +239,15 @@ crates/sando/       the library: config (discovery, parsing, CLDR names), build 
                     listener, Assets, and the pipeline's hashing and rewriting
 crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
 examples/minimal/   a site on sando, which the end-to-end tests build, serve and crawl
-scripts/            changelog, versions and release
+examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
+                    TypeScript; scripts/examples.sh builds each with sdo build
+scripts/            changelog, versions, release and the examples' check
 changelog.d/        changelog fragments (CHANGELOG.md is generated)
 ```
 
 ## Development
 
-`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the example under `sdo dev`.
+`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the Rust example under `sdo dev`, and `just dev go`, `flask` or `hono` another. `just examples` builds the examples in other languages with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
 
 ## Releasing
 

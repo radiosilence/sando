@@ -1,0 +1,12 @@
+[app]
+# Go builds the binary, and sdo runs it with SANDO_ADDR and SANDO_ASSETS set.
+build = "go build -o target/site ."
+command = "exec target/site"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[prerender]
+entries = ["/robots.txt"]

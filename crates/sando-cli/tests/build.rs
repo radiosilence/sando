@@ -1,14 +1,18 @@
 //! `sdo build` end to end. On the example site: the assets are published at
 //! hashed names with their references rewritten, and every page and asset
-//! the crawl reaches is written to `dist/`. On sites whose app is Python's
-//! static file server: which links the crawl follows, what fails it, and how
-//! the app is stopped afterwards.
+//! the crawl reaches is written to `dist/`. On sites whose app is the
+//! stand-in static file server in `stub`: which links the crawl follows, what
+//! fails it, and how the app is stopped afterwards.
 //!
 //! The example is built into a target directory of its own, as in
 //! `serve.rs`: the test's cargo holds the workspace's.
 
 use std::path::Path;
 use std::process::{Command, Output};
+
+mod stub;
+
+use stub::Stub;
 
 use sando::pipeline::hashed_name;
 
@@ -90,13 +94,15 @@ fn build_crawls_the_example_into_dist_with_hashed_assets() {
     );
 }
 
-/// A site in a temporary directory whose app serves `files` (path,
-/// contents) with Python's static file server, with `config` added to its
-/// `Sando.toml`.
+/// A site in a temporary directory whose app is the stand-in serving `files`
+/// (path, contents), with `config` added to its `Sando.toml`.
 fn static_site(config: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let command =
-        r#"exec python3 -m http.server --bind 127.0.0.1 --directory site "${SANDO_ADDR##*:}""#;
+    let command = Stub {
+        dir: "site",
+        ..Stub::default()
+    }
+    .command();
     std::fs::write(
         dir.path().join("Sando.toml"),
         format!("{config}\n[app]\ncommand = {command:?}\n"),
@@ -193,7 +199,7 @@ fn a_broken_link_fails_the_build_naming_where_it_was_found() {
 
 #[test]
 fn a_redirect_fails_the_build_rather_than_being_followed() {
-    // Python's server redirects a directory asked for without its slash.
+    // The stand-in redirects a directory asked for without its slash.
     let site = static_site(
         "",
         &[
@@ -233,34 +239,23 @@ fn an_entry_that_cannot_be_fetched_fails_the_build() {
     );
 }
 
-/// A site whose app is Python's static file server serving `index.html`,
-/// with `handlers` run first: Python that sets signal handlers, each writing
-/// the signal's name to `signal` before exiting.
-fn signalled_site(handlers: &str) -> tempfile::TempDir {
+/// A site whose app is the stand-in serving `index.html`, writing the name
+/// of a signal in `record` to `signal` before exiting on it, and ignoring
+/// those in `ignore`.
+fn signalled_site(record: &[&str], ignore: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temporary directory");
+    let command = Stub {
+        dir: "site",
+        record,
+        ignore,
+        once: false,
+    }
+    .command();
     std::fs::write(
         dir.path().join("Sando.toml"),
-        "[app]\ncommand = \"exec python3 server.py\"\n",
+        format!("[app]\ncommand = {command:?}\n"),
     )
     .expect("writing Sando.toml");
-    std::fs::write(
-        dir.path().join("server.py"),
-        format!(
-            r#"import functools, http.server, os, signal
-
-def record(number, frame):
-    with open("signal", "w") as f:
-        f.write(signal.Signals(number).name)
-    os._exit(0)
-
-{handlers}
-port = int(os.environ["SANDO_ADDR"].rsplit(":", 1)[1])
-handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory="site")
-http.server.HTTPServer(("127.0.0.1", port), handler).serve_forever()
-"#
-        ),
-    )
-    .expect("writing server.py");
     std::fs::create_dir(dir.path().join("site")).expect("creating the site");
     std::fs::write(dir.path().join("site/index.html"), "Home").expect("writing a page");
     dir
@@ -268,9 +263,7 @@ http.server.HTTPServer(("127.0.0.1", port), handler).serve_forever()
 
 #[test]
 fn the_app_is_stopped_with_sigint_once_the_crawl_is_done() {
-    let site = signalled_site(
-        "signal.signal(signal.SIGINT, record)\nsignal.signal(signal.SIGTERM, record)",
-    );
+    let site = signalled_site(&["SIGINT", "SIGTERM"], &[]);
     let output = sdo_build(site.path());
     assert!(
         output.status.success(),
@@ -286,9 +279,7 @@ fn the_app_is_stopped_with_sigint_once_the_crawl_is_done() {
 
 #[test]
 fn an_app_that_ignores_sigint_is_stopped_with_sigterm() {
-    let site = signalled_site(
-        "signal.signal(signal.SIGINT, signal.SIG_IGN)\nsignal.signal(signal.SIGTERM, record)",
-    );
+    let site = signalled_site(&["SIGTERM"], &["SIGINT"]);
     let output = sdo_build(site.path());
     assert!(
         output.status.success(),

@@ -3,7 +3,9 @@
 //! is reported while the previous app serves on; an asset is republished
 //! without a restart; a file the app is not compiled from restarts it; a
 //! document that is not HTML is framed; and Datastar's requests are left as
-//! they are.
+//! they are. And on an app `sdo` does not build, the stand-in in `stub`: a
+//! literal edit to a template is patched in all the same, and the app is
+//! restarted.
 //!
 //! The copy is a package of its own, depending on sando by path and starting
 //! from the workspace's lockfile so it resolves the same versions. It builds
@@ -16,6 +18,10 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+mod stub;
+
+use stub::Stub;
 
 /// A cold debug build of the example and its dependencies, on a slow runner.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
@@ -382,4 +388,64 @@ fn dev_brings_each_kind_of_change_into_the_page() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "stopping on SIGTERM is success: {status}");
+}
+
+#[test]
+fn dev_patches_and_restarts_an_app_it_does_not_build() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let site = dir.path();
+    let command = Stub {
+        dir: "templates",
+        ..Stub::default()
+    }
+    .command();
+    std::fs::write(
+        site.join("Sando.toml"),
+        format!("[app]\ncommand = {command:?}\n"),
+    )
+    .expect("writing Sando.toml");
+    // Served as it is written, which is enough: what matters is that its
+    // literal text reaches the page unchanged, as Jinja and Go copy it.
+    std::fs::create_dir(site.join("templates")).expect("creating templates/");
+    let template = site.join("templates/index.html");
+    let original = r#"<!doctype html>
+<html>
+  <head><title>{{ title }}</title></head>
+  <body>
+    <p>Hello from a template</p>
+    {% for item in items %}<li>{{ item }}</li>{% endfor %}
+  </body>
+</html>
+"#;
+    std::fs::write(&template, original).expect("writing the template");
+    let addr = free_addr();
+
+    let mut sdo = Guard(
+        Command::new(env!("CARGO_BIN_EXE_sdo"))
+            .args(["dev", "--addr", &addr.to_string()])
+            .current_dir(site)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starting sdo"),
+    );
+    let stderr = sdo.0.stderr.take().expect("sdo's stderr");
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            eprintln!("{line}");
+            send.send(line).ok();
+        }
+    });
+    line(&lines, "sdo: serving", CHANGE_TIMEOUT);
+
+    let edited = original.replace("Hello from a template", "Hello from an edited template");
+    std::fs::write(&template, edited).expect("editing the template");
+    line(&lines, "literal edit", CHANGE_TIMEOUT);
+    line(&lines, "sdo: rebuilt", CHANGE_TIMEOUT);
+    let (_, page) = get(addr, "/", &[]);
+    assert!(
+        page.contains("Hello from an edited template"),
+        "the restarted app serves the edit: {page}"
+    );
 }

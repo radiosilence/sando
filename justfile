@@ -5,11 +5,13 @@ _default:
 
 # Everything CI checks short of the audit and the release builds: formatting,
 # clippy with warnings as errors, the tests (which build and serve the
-# example), the changelog, the versions and the workflows.
+# example), the examples in other languages, the changelog, the versions and
+# the workflows.
 check:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
+    scripts/examples.sh
     python3 -m unittest scripts/test_changelog.py
     python3 scripts/changelog.py --lint
     python3 scripts/versions.py
@@ -28,9 +30,17 @@ fmt:
 audit:
     cargo audit
 
-# Run the example site with sdo, as a site using sando would.
-dev:
-    cd examples/minimal && cargo run -q -p sando-cli -- dev
+# Run an example under sdo dev, as a site using sando would: the Rust one, or
+# `just dev go|flask|hono`. mise installs the example's tools from its own
+# mise.toml, without the repository's.
+dev example="minimal":
+    cargo build -q --locked -p sando-cli
+    cd examples/{{example}} && export MISE_CEILING_PATHS="$PWD/.." && mise install --quiet && mise exec -- ../../target/debug/sdo dev
+
+# Build the examples in other languages with sdo build and check what the
+# crawl wrote, as CI does: all of them, or those named.
+examples *names:
+    scripts/examples.sh {{names}}
 
 # Fail unless every version states the one version the repository ships at.
 versions:
