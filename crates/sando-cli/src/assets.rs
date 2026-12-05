@@ -26,7 +26,10 @@ pub fn build(project: &Project) -> anyhow::Result<PathBuf> {
     stage(project, &staging)?;
     let published = project.root.join("target/sando/public");
     let names = publish(&staging, &published, options(project))?;
-    eprintln!("sdo: published {} assets", names.len());
+    crate::status::say(
+        "Published",
+        crate::status::plural(names.len(), "asset", "assets"),
+    );
     Ok(published)
 }
 
@@ -67,23 +70,52 @@ pub fn stage(project: &Project, staging: &Path) -> anyhow::Result<()> {
     }
 
     for step in &project.config.steps {
-        let Some(command) = &step.build else {
+        let Some(written) = &step.build else {
             continue;
         };
-        let command = step_command(command, staging)?;
-        eprintln!("sdo: step {}: {command}", step.name);
-        let status = Command::new("sh")
+        let command = step_command(written, staging)?;
+        crate::status::say("Running", format_args!("{}: {written}", step.name));
+        let mut shell = Command::new("sh");
+        shell
             .arg("-c")
             .arg(&command)
             .current_dir(&project.root)
-            .env("SANDO_ASSETS", staging)
-            .status()
+            .env("SANDO_ASSETS", staging);
+        let status = labelled(&mut shell, &step.name)
             .with_context(|| format!("starting step {}", step.name))?;
         if !status.success() {
             bail!("step {} failed ({status})", step.name);
         }
     }
     Ok(())
+}
+
+/// Runs `command` to the end, each line of its output labelled with `label`.
+pub fn labelled(command: &mut Command, label: &str) -> std::io::Result<std::process::ExitStatus> {
+    use std::io::BufRead as _;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn()?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let copy = |from: Box<dyn std::io::Read + Send>| {
+        let mut reader = std::io::BufReader::new(from);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            crate::status::labelled(label, &String::from_utf8_lossy(&line));
+            line.clear();
+        }
+    };
+    std::thread::scope(|scope| {
+        if let Some(stdout) = stdout {
+            scope.spawn(|| copy(Box::new(stdout)));
+        }
+        if let Some(stderr) = stderr {
+            scope.spawn(|| copy(Box::new(stderr)));
+        }
+        child.wait()
+    })
 }
 
 /// A step's command with `{assets}` naming the staging directory.

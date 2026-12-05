@@ -37,7 +37,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::app::probe_addr;
-use crate::assets;
+use crate::{assets, status};
 use instance::Instance;
 use proxy::Shared;
 
@@ -75,7 +75,10 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     let changes = watch::spawn(&layout.roots, &layout.staging, layout.excluded.clone())?;
     let shared = Arc::new(Shared::new());
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
-    eprintln!("sdo: building, then serving http://{}", probe_addr(addr));
+    status::say(
+        "Building",
+        format_args!("the app, to serve on http://{}", probe_addr(addr)),
+    );
 
     let mut session = Session {
         project,
@@ -512,7 +515,7 @@ impl Session {
                     title: format!("{error:#}"),
                     detail: String::new(),
                 };
-                eprintln!("sdo: {}", failure.title);
+                status::error(&failure.title);
                 self.shared.assets_failed(failure);
             }
         }
@@ -535,11 +538,11 @@ impl Session {
         self.project = project;
         self.layout = layout;
         self.shared.config_read();
-        eprintln!("sdo: read Sando.toml again");
+        status::say("Reloaded", "Sando.toml");
     }
 
     fn misconfigured(&self, title: String) {
-        eprintln!("sdo: {title}");
+        status::error(&title);
         self.shared.config_failed(Failure {
             title,
             detail: String::new(),
@@ -555,7 +558,7 @@ impl Session {
             && self.current.is_some()
             && matches!(self.project.launch, Launch::Command { .. })
         {
-            eprintln!("sdo: nothing to restart");
+            status::say("Kept", "the app running: only a step's files changed");
             return;
         }
         self.busy = true;
@@ -563,8 +566,11 @@ impl Session {
         let snapshot = self.layout.snapshot();
         let (project, jobs) = (Arc::clone(&self.project), jobs.clone());
         let started = Instant::now();
+        // cargo's own lines are progress through the first build; after it,
+        // sdo's say the same in one, and cargo's show only on a failure.
+        let loud = self.current.is_none();
         tokio::spawn(async move {
-            let result = cargo::build(&project).await;
+            let result = cargo::build(&project, loud).await;
             let _ = jobs.send(Done::Built {
                 result,
                 snapshot,
@@ -593,12 +599,12 @@ impl Session {
                 }
                 match result {
                     Err(failure) => {
-                        eprintln!("sdo: {}", failure.title);
+                        status::error(&failure.title);
                         self.shared.failed(failure);
                     }
                     // Only a step's input changed, and the step has it.
                     Ok(built) if !built.compiled && !restart && self.current.is_some() => {
-                        eprintln!("sdo: nothing to restart");
+                        status::say("Kept", "the app running: only a step's files changed");
                         self.shared.idle();
                     }
                     Ok(built) => {
@@ -607,11 +613,16 @@ impl Session {
                             (Arc::clone(&self.project), Arc::clone(&self.layout));
                         let (jobs, groups) = (jobs.clone(), self.groups.clone());
                         tokio::spawn(async move {
+                            let label = match &project.launch {
+                                Launch::Cargo { package, bin } => bin.as_deref().unwrap_or(package),
+                                Launch::Command { .. } => "app",
+                            };
                             let result = Instance::start(
                                 &project.root,
                                 &built.program,
                                 &layout.public,
                                 &project.config.app.ready,
+                                label,
                                 groups,
                             )
                             .await;
@@ -634,7 +645,7 @@ impl Session {
                 self.busy = false;
                 match result {
                     Err(failure) => {
-                        eprintln!("sdo: {}", failure.title);
+                        status::error(&failure.title);
                         self.shared.failed(failure);
                     }
                     Ok(instance) => {
@@ -645,13 +656,13 @@ impl Session {
                         self.shared.serving();
                         let took = started.elapsed().as_secs_f64();
                         match previous {
-                            None => eprintln!(
-                                "sdo: serving http://{} (ready in {took:.2}s)",
-                                self.shown
+                            None => status::say(
+                                "Serving",
+                                format_args!("http://{} (ready in {took:.2}s)", self.shown),
                             ),
                             Some(previous) => {
-                                let what = if compiled { "rebuilt" } else { "restarted" };
-                                eprintln!("sdo: {what} in {took:.2}s");
+                                let what = if compiled { "Rebuilt" } else { "Restarted" };
+                                status::say(what, format_args!("in {took:.2}s"));
                                 tokio::spawn(previous.stop(Signal::SIGINT));
                             }
                         }
@@ -699,7 +710,7 @@ impl Session {
                 && path.starts_with(source)
             {
                 if let Err(error) = assets::sync(source, &layout.staging, path) {
-                    eprintln!("sdo: {error:#}");
+                    status::error(format_args!("{error:#}"));
                 }
                 publish = true;
                 continue;
@@ -713,8 +724,11 @@ impl Session {
         if let Some(first) = app.first() {
             let shown = first.strip_prefix(&layout.root).unwrap_or(first);
             match app.len() {
-                1 => eprintln!("sdo: {} changed", shown.display()),
-                n => eprintln!("sdo: {} and {} more changed", shown.display(), n - 1),
+                1 => status::say("Changed", shown.display()),
+                n => status::say(
+                    "Changed",
+                    format_args!("{} and {} more", shown.display(), n - 1),
+                ),
             }
             self.dirty = true;
             self.restart |= !claimed_only;
@@ -728,7 +742,7 @@ impl Session {
                 Ok(done) => {
                     self.shared.assets_published();
                     if done.changed {
-                        eprintln!("sdo: republished the assets");
+                        status::say("Published", "changed assets");
                         self.shared.changed();
                     }
                 }
@@ -737,7 +751,7 @@ impl Session {
                         title: format!("Publishing the assets failed: {error}"),
                         detail: String::new(),
                     };
-                    eprintln!("sdo: {}", failure.title);
+                    status::error(&failure.title);
                     self.shared.assets_failed(failure);
                 }
             }
@@ -750,7 +764,13 @@ impl Session {
             let count = patches.len();
             if self.shared.set_patches(patches) {
                 if count > 0 {
-                    eprintln!("sdo: showing {count} literal edit(s) until the rebuild");
+                    status::say(
+                        "Patched",
+                        format_args!(
+                            "{}, shown until the rebuild",
+                            status::plural(count, "literal edit", "literal edits")
+                        ),
+                    );
                 }
                 self.shared.changed();
             }
@@ -764,19 +784,21 @@ impl Session {
             self.pending.insert(name.to_owned());
             return;
         }
-        let command = self
+        let written = self
             .project
             .config
             .steps
             .iter()
             .find(|step| step.name == name)
-            .and_then(|step| step.dev.as_deref())
+            .and_then(|step| step.dev.clone());
+        let command = written
+            .as_deref()
             .map(|c| assets::step_command(c, &self.layout.staging));
-        let Some(Ok(command)) = command else {
+        let (Some(written), Some(Ok(command))) = (written.as_deref(), command) else {
             self.running.remove(name);
             return;
         };
-        eprintln!("sdo: step {name}: {command}");
+        status::say("Running", format_args!("{name}: {written}"));
         let name = name.to_owned();
         let mut shell = tokio::process::Command::new("sh");
         shell
@@ -785,6 +807,8 @@ impl Session {
             .current_dir(&self.layout.root)
             .env("SANDO_ASSETS", &self.layout.staging)
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .process_group(0);
         let (jobs, groups) = (jobs.clone(), self.step_groups.clone());
         tokio::spawn(async move {
@@ -797,6 +821,12 @@ impl Session {
                     if let Some(group) = group {
                         groups.add(group);
                     }
+                    if let Some(stdout) = child.stdout.take() {
+                        tokio::spawn(label(stdout, name.clone()));
+                    }
+                    if let Some(stderr) = child.stderr.take() {
+                        tokio::spawn(label(stderr, name.clone()));
+                    }
                     let status = child.wait().await;
                     if let Some(group) = group {
                         groups.remove(group);
@@ -807,8 +837,8 @@ impl Session {
             };
             match ended {
                 Ok(status) if status.success() => {}
-                Ok(status) => eprintln!("sdo: step {name} failed ({status})"),
-                Err(error) => eprintln!("sdo: step {name} did not start: {error}"),
+                Ok(status) => status::error(format_args!("step {name} failed ({status})")),
+                Err(error) => status::error(format_args!("step {name} did not start: {error}")),
             }
             let _ = jobs.send(Done::Step(name));
         });
@@ -825,7 +855,7 @@ impl Session {
             title: format!("The app exited ({how})"),
             detail: instance.last_words().await,
         };
-        eprintln!("sdo: {}", failure.title);
+        status::error(&failure.title);
         self.shared.failed(failure);
         tokio::spawn(instance.stop(Signal::SIGINT));
     }
@@ -865,9 +895,9 @@ impl Watching {
         Ok(started)
     }
 
-    fn add(&mut self, name: &str, command: &str, layout: &Layout) -> anyhow::Result<()> {
-        let command = assets::step_command(command, &layout.staging)?;
-        eprintln!("sdo: step {name} (watching): {command}");
+    fn add(&mut self, name: &str, written: &str, layout: &Layout) -> anyhow::Result<()> {
+        let command = assets::step_command(written, &layout.staging)?;
+        status::say("Watching", format_args!("{name}: {written}"));
         let mut child = std::process::Command::new("sh");
         std::os::unix::process::CommandExt::process_group(&mut child, 0);
         let mut child = child
@@ -876,8 +906,34 @@ impl Watching {
             .current_dir(&layout.root)
             .env("SANDO_ASSETS", &layout.staging)
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("starting step {name}"))?;
+        for output in [
+            child
+                .stdout
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+            child
+                .stderr
+                .take()
+                .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let name = name.to_owned();
+            std::thread::spawn(move || {
+                use std::io::BufRead as _;
+                let mut reader = std::io::BufReader::new(output);
+                let mut line = Vec::new();
+                while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                    status::labelled(&name, &String::from_utf8_lossy(&line));
+                    line.clear();
+                }
+            });
+        }
         let pid = Pid::from_raw(i32::try_from(child.id()).context("the step's process id")?);
         let Some(stdin) = child.stdin.take() else {
             let _ = killpg(pid, Signal::SIGTERM);
@@ -888,7 +944,7 @@ impl Watching {
             if let Ok(status) = child.wait()
                 && !status.success()
             {
-                eprintln!("sdo: step {name} stopped ({status})");
+                status::warn(format_args!("step {name} stopped ({status})"));
             }
         });
         self.0.push((pid, stdin));
@@ -899,6 +955,21 @@ impl Watching {
         for (group, _) in self.0.drain(..) {
             let _ = killpg(group, Signal::SIGTERM);
         }
+    }
+}
+
+/// Copies a step's output to sdo's stderr, each line labelled with its name.
+async fn label(from: impl tokio::io::AsyncRead + Unpin, name: String) {
+    use tokio::io::AsyncBufReadExt as _;
+    let mut reader = tokio::io::BufReader::new(from);
+    let mut line = Vec::new();
+    while reader
+        .read_until(b'\n', &mut line)
+        .await
+        .is_ok_and(|n| n > 0)
+    {
+        status::labelled(&name, &String::from_utf8_lossy(&line));
+        line.clear();
     }
 }
 

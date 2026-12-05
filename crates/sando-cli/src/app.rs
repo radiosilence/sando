@@ -61,7 +61,7 @@ pub fn build(project: &Project) -> anyhow::Result<Program> {
         }
         Launch::Command { command, build } => {
             if let Some(build) = build {
-                eprintln!("sdo: building: {build}");
+                crate::status::say("Building", build);
                 let status = Command::new("sh")
                     .arg("-c")
                     .arg(build)
@@ -300,14 +300,17 @@ fn run(
             let _ = killpg(group, Signal::SIGTERM);
             return Ok(exit_code(status));
         }
-        eprintln!("sdo: {error:#}");
+        crate::status::error(format_args!("{error:#}"));
         stop(child, group, &[Signal::SIGTERM])?;
         return Ok(ExitCode::FAILURE);
     }
     if target == addr {
-        eprintln!("sdo: serving http://{addr}");
+        crate::status::say("Serving", format_args!("http://{addr}"));
     } else {
-        eprintln!("sdo: serving http://{target} (listening on {addr})");
+        crate::status::say(
+            "Serving",
+            format_args!("http://{target} (listening on {addr})"),
+        );
     }
 
     let status = child.wait().context("waiting for the app")?;
