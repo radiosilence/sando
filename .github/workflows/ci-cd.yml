@@ -156,8 +156,8 @@ jobs:
           elif { [ "$EVENT" = push ] || [ "$EVENT" = pull_request ]; } && [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD); then
             echo "changes since $(git rev-parse --short "$base"):"
             printf '%s\n' "$files" | sed 's/^/  /'
-            # Anything cargo compiles or that decides how, including the
-            # example site, which the end-to-end tests build and serve.
+            # Anything cargo compiles or that decides how, and the examples,
+            # which the end-to-end tests and scripts/examples.sh build.
             touches '^crates/|^examples/|^Cargo\.(toml|lock)$|^\.cargo/|^mise\.toml$|^\.github/' || rust=false
             touches '^\.github/(workflows|actions)/' || workflows=false
             # A new advisory can land on any day against an unchanged
@@ -177,10 +177,11 @@ jobs:
             echo "version=$version"
           } | tee -a "$GITHUB_OUTPUT"
 
-  # Formatting, clippy over every target with warnings as errors, and the
-  # tests: what `just check` runs. The tests include `sdo serve` on the
-  # example, a release build into target/e2e, which the cache keeps. Each step
-  # runs however an earlier one went, so one push reports every failure.
+  # Formatting, clippy over every target with warnings as errors, the tests and
+  # the examples in other languages: what `just check` runs. The tests include
+  # `sdo serve` on the example, a release build into target/e2e, which the
+  # cache keeps. Each step runs however an earlier one went, so one push
+  # reports every failure.
   check:
     name: Check
     runs-on: ubuntu-24.04
@@ -208,6 +209,19 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --locked
+      # mise alone: scripts/examples.sh installs each example's tools from its
+      # own mise.toml, and the repository's are not needed.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        with:
+          install: false
+      - name: Examples
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        # mise fetches uv and aube through GitHub's API, which limits
+        # anonymous requests by the runner's address.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/examples.sh
       # What docs.rs builds, with broken intra-doc links as errors.
       - name: Docs
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}

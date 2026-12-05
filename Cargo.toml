@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/*", "examples/*"]
+# The other examples are written in other languages.
+members = ["crates/*", "examples/minimal"]
 resolver = "3"
 
 [workspace.package]

@@ -1,0 +1,13 @@
+[app]
+# aube installs the dependencies the lockfile names, and Node runs the
+# TypeScript as it is.
+build = "aube install --frozen-lockfile"
+command = "exec node main.ts"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[prerender]
+entries = ["/robots.txt"]

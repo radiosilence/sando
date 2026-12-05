@@ -1,0 +1,13 @@
+[app]
+# uv installs the dependencies on the first run and runs gunicorn, which
+# binds the address sdo gives it. sdo dev runs two at once while it swaps
+# them, so neither takes gunicorn's control socket, which is one per user.
+command = 'exec uv run gunicorn --bind "$SANDO_ADDR" --no-control-socket app:app'
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[prerender]
+entries = ["/robots.txt"]
