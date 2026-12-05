@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- **Examples in Go, Python and TypeScript.** The example site written with Go's standard library, with Flask and gunicorn, and with Hono on Node, each with a README covering its setup, and a section of the README on what an app in another language does for `sdo` and what `sdo dev` does for it. A literal edit to a Jinja or Go template shows before the restart, as with askama. The end-to-end tests no longer need Python.
+
+### Changed
+
+- **Output in cargo's form.** Each line sdo writes is a verb and what it is about, green on a terminal, with `warning:` and `error:` for the rest; what a step or the app writes carries its name. Under `sdo dev`, cargo's own lines show for the first build and when a build fails.
+
 ## 0.2.1
 
 ### Internal
