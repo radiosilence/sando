@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+### Internal
+
+- **Cargo dependencies updated.** `cargo update` moves the lockfile to the newest compatible releases, including rustls 0.23.48.
+
 ## 0.2.0
 
 ### Added
