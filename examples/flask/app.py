@@ -1,4 +1,4 @@
-"""A site on sando in Python: a Flask app whose page links its stylesheet by
+"""A site on sandō in Python: a Flask app whose page links its stylesheet by
 the name sdo published it under, and which serves the published assets
 itself. gunicorn runs it, under sdo and in production alike."""
 

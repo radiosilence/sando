@@ -1,10 +1,10 @@
 # sandō
 
-A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sandō adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
 ## Why
 
-A site that renders on request and also prerenders needs a development loop and one description of itself: its origin, its locales and their names, the paths to crawl, the steps that build its assets. Without a toolchain those end up spread across a justfile, a file server, a watcher and a hand-written locale table that drifts from the catalogues on disk. Frameworks that solve this (Leptos, Dioxus, Loco) bring their own app model; sando keeps the app a plain axum binary and puts the site's description in one file both the toolchain and the app read.
+A site that renders on request and also prerenders needs a development loop and one description of itself: its origin, its locales and their names, the paths to crawl, the steps that build its assets. Without a toolchain those end up spread across a justfile, a file server, a watcher and a hand-written locale table that drifts from the catalogues on disk. Frameworks that solve this (Leptos, Dioxus, Loco) bring their own app model; sandō keeps the app a plain axum binary and puts the site's description in one file both the toolchain and the app read.
 
 The design, the alternatives it rejects and the plan are in [#1](https://github.com/radiosilence/sando/issues/1).
 
@@ -51,7 +51,7 @@ The script and its event stream are same-origin, under `/_sando/`, which the pro
 
 A step's `watch` command gets a stdin that is never written and closes when `sdo` exits, so a tool that stops on a closed stdin, as Tailwind's watch mode does, stops with `sdo` even when `sdo` is killed. `sdo dev` publishes into `target/sando/dev/`, so `sdo build` run beside it cannot empty the directory its app reads, and adds to it rather than starting afresh, so the app finds every file its last-read manifest names.
 
-A rebuild is mostly linking. With these settings blit, the first site on sando, rebuilds in about 1.7 s rather than 3.6 s and starts in 0.12 s rather than 2.3 s, which makes restarting for content nearly free; the cost is a longer first build:
+A rebuild is mostly linking. With these settings blit, the first site on sandō, rebuilds in about 1.7 s rather than 3.6 s and starts in 0.12 s rather than 2.3 s, which makes restarting for content nearly free; the cost is a longer first build:
 
 ```toml
 [profile.dev]
@@ -189,7 +189,7 @@ A debug build reads the manifest again when it changes, which is what lets `sdo 
 
 A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/minimal` is a whole site.
 
-Derivation runs only in the build script, and the display names it uses are ICU4X's unstable `icu_locale::names`, so sando pins ICU4X exactly. A change there costs sando a fix, never a running site a change.
+Derivation runs only in the build script, and the display names it uses are ICU4X's unstable `icu_locale::names`, so sandō pins ICU4X exactly. A change there costs sandō a fix, never a running site a change.
 
 ## Other languages
 
@@ -239,7 +239,7 @@ sdo completions fish > ~/.config/fish/completions/sdo.fish
 crates/sando/       the library: config (discovery, parsing, CLDR names), build (codegen),
                     listener, Assets, and the pipeline's hashing and rewriting
 crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
-examples/minimal/   a site on sando, which the end-to-end tests build, serve and crawl
+examples/minimal/   a site on sandō, which the end-to-end tests build, serve and crawl
 examples/datastar/  the site with Datastar patches and gettext catalogues
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; scripts/examples.sh builds each with sdo build

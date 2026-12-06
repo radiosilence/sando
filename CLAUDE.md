@@ -39,7 +39,7 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **The app runs in its own process group under `sdo`,** so a terminal's Ctrl-C reaches `sdo` alone and the app receives each signal once.
 - **A SIGKILLed `sdo` leaves the app running.** Ending the app with its parent needs `PR_SET_PDEATHSIG` from an unsafe `pre_exec`, which the workspace's `unsafe_code = "forbid"` rules out, and exists only on Linux.
 - **A version releases only with its `CHANGELOG.md` section**, so `0.0.0` never does.
-- **An asset's published name is blit's scheme**: `name.<first 4 bytes of SHA-256, hex>.ext`, taken after its own references are rewritten. blit's `dist/` stays byte-identical across its switch to sando because of it.
+- **An asset's published name is blit's scheme**: `name.<first 4 bytes of SHA-256, hex>.ext`, taken after its own references are rewritten. blit's `dist/` stays byte-identical across its switch to sandō because of it.
 - **Steps write to the staging directory, the app reads the published one**, so a step run again never sees published files.
 - **The crawl writes only what answered 200**, follows no redirect, and clears `dist/` first.
 - **`sdo build` stops the app with SIGINT**, then SIGTERM, then SIGKILL, ten seconds apart: SIGTERM is a request to drain, which the standard answers by serving on for an ingress, and a finished crawl needs none of that.

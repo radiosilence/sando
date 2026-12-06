@@ -1,6 +1,6 @@
 [project]
 name = "sando-flask"
 version = "0.0.0"
-description = "A site on sando in Python, with Flask and Jinja"
+description = "A site on sandō in Python, with Flask and Jinja"
 requires-python = ">=3.12"
 dependencies = ["flask>=3.1", "gunicorn>=27"]

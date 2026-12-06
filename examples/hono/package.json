@@ -1,7 +1,7 @@
 {
   "name": "sando-hono",
   "private": true,
-  "description": "A site on sando in TypeScript, with Hono on Node",
+  "description": "A site on sandō in TypeScript, with Hono on Node",
   "type": "module",
   "dependencies": {
     "@hono/node-server": "^2.1.11",

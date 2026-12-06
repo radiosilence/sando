@@ -1,4 +1,4 @@
-// A site on sando in TypeScript: a Hono app on Node whose page links its
+// A site on sandō in TypeScript: a Hono app on Node whose page links its
 // stylesheet by the name sdo published it under, and which serves the
 // published assets itself. Node runs this file as it is, so there is no
 // build step.
@@ -71,11 +71,11 @@ const page = (stack: string[]) => html`<!doctype html>
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>sando with Hono</title>
+    <title>sandō with Hono</title>
     <link rel="stylesheet" href="${assets.href("style.css")}">
   </head>
   <body>
-    <h1>sando with Hono</h1>
+    <h1>sandō with Hono</h1>
     <p>A page rendered by Hono on Node and served through sdo.</p>
     <ul>
       ${stack.map((item) => html`<li>${item}</li>`)}
