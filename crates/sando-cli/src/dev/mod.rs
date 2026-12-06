@@ -230,7 +230,7 @@ impl Layout {
             Some(assets) => Some(canonical(&root.join(&assets.dir))?),
             None => None,
         };
-        // sando's own directories are under the site's `target/`, whichever
+        // sandō's own directories are under the site's `target/`, whichever
         // directory cargo builds into.
         let mut excluded = vec![root.join("target"), root.join("dist")];
         let mut files = vec![project.file.clone()];

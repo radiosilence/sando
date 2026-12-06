@@ -167,7 +167,7 @@ pub struct Prerender {
 }
 
 /// An external tool the asset pipeline runs. `{assets}` in a command is the
-/// staging directory sando hashes from.
+/// staging directory sandō hashes from.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {

@@ -1,4 +1,4 @@
-//! The smallest site on sando: one page per locale from `Sando.toml`, and
+//! The smallest site on sandō: one page per locale from `Sando.toml`, and
 //! the built assets at their hashed names. `sdo serve` builds and runs it,
 //! `sdo build` crawls it into `dist/`; the end-to-end tests do both.
 

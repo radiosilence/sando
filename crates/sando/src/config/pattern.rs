@@ -1,15 +1,15 @@
 //! Placeholders in configuration strings.
 //!
-//! sando's placeholders are `{assets}` and `{locale}`; there is no expression
+//! sandō's placeholders are `{assets}` and `{locale}`; there is no expression
 //! language. Braces preceded by `$` are never placeholders, so a shell's
 //! `${out}` is the shell's. Any other braces are left alone (`{}`, an awk
 //! program's `{print}`), with two exceptions that catch mistakes: one of
-//! sando's names where the key does not take it, and a name within two edits
+//! sandō's names where the key does not take it, and a name within two edits
 //! of one, such as `{asset}` or `{locales}`. Shell commands need no escaping.
 
 use super::{Config, Prefix, ResolvedLocale};
 
-/// Every name sando substitutes, wherever it is allowed.
+/// Every name sandō substitutes, wherever it is allowed.
 const NAMES: &[&str] = &["assets", "locale"];
 
 /// The text inside each pair of braces not preceded by `$`, in order.
@@ -60,7 +60,7 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Fails on one of sando's names in `text` that is not one of `allowed`,
+/// Fails on one of sandō's names in `text` that is not one of `allowed`,
 /// and on a near miss of one.
 pub(super) fn check(text: &str, allowed: &[&str], key: &str) -> Result<(), String> {
     for name in braces(text) {

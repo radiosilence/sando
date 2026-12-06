@@ -1,6 +1,6 @@
 [package]
 name = "minimal"
-description = "The smallest site on sando, which the end-to-end tests run"
+description = "The smallest site on sandō, which the end-to-end tests run"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

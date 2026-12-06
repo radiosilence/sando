@@ -2,7 +2,7 @@
 //! locale's names and direction derived from CLDR.
 //!
 //! Names come from `icu_locale::names`, which ICU4X marks unstable. This runs
-//! only in `sdo` and build scripts, so an API change costs sando an exact pin
+//! only in `sdo` and build scripts, so an API change costs sandō an exact pin
 //! and a fix, never a change to a running site. A name CLDR's compiled data
 //! lacks is an error that asks for an `[i18n.overrides]` entry, which is also
 //! the whole mechanism should derivation stop working.

@@ -1,0 +1,1 @@
+- **sandō is written with its macron** wherever it names the project; identifiers such as the crate names and `Sando.toml` keep the ASCII spelling.

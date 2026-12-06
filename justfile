@@ -1,4 +1,4 @@
-# sando: a toolchain for server-rendered askama sites
+# sandō: a toolchain for server-rendered askama sites
 
 _default:
     @just --list
@@ -30,7 +30,7 @@ fmt:
 audit:
     cargo audit
 
-# Run an example under sdo dev, as a site using sando would: the Rust one, or
+# Run an example under sdo dev, as a site using sandō would: the Rust one, or
 # `just dev datastar|go|flask|hono`. mise installs the example's tools from its own
 # mise.toml, without the repository's.
 dev example="minimal":

@@ -1,4 +1,4 @@
-// A site on sando in Go, on the standard library alone: a page rendered by
+// A site on sandō in Go, on the standard library alone: a page rendered by
 // html/template that links its stylesheet by the name sdo published it
 // under, and the published assets served beside it.
 package main

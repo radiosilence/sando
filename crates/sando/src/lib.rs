@@ -1,4 +1,4 @@
-//! The library half of sando, a toolchain for server-rendered sites.
+//! The library half of sandō, a toolchain for server-rendered sites.
 //!
 //! `sdo` builds an app, runs it and crawls it, and expects nothing of it but
 //! HTTP and two environment variables. This crate is the optional help for a

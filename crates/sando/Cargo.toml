@@ -1,6 +1,6 @@
 [package]
 name = "sando"
-description = "The library half of sando: typed configuration from Sando.toml, and the socket sdo hands an app"
+description = "The library half of sandō: typed configuration from Sando.toml, and the socket sdo hands an app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
