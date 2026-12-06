@@ -1,4 +1,4 @@
-# sando
+# sandō
 
 A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sando adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
@@ -81,7 +81,7 @@ Steps write sources and the app reads published names, so they are separate dire
 
 - **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
 
-sando cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
+sandō cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
 
 ## Deploying
 

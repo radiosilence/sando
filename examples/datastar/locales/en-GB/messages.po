@@ -27,7 +27,7 @@ msgid ""
 msgstr ""
 
 #: templates/index.html:6 templates/index.html:12
-msgid "sando with Datastar"
+msgid "sandō with Datastar"
 msgstr ""
 
 #: templates/index.html:15
@@ -38,4 +38,3 @@ msgstr ""
 #: templates/index.html:17
 msgid "Your name"
 msgstr ""
-

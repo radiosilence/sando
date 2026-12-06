@@ -1,4 +1,4 @@
-# sando with Datastar and gettext
+# sandō with Datastar and gettext
 
 The example site on the stack sando was written for: axum serves it, askama renders it, [askama-datastar](https://github.com/radiosilence/askama-datastar) sends the same templates back as Datastar patches over server-sent events, and [askama-gettext](https://github.com/radiosilence/askama-gettext) translates them from gettext catalogues.
 

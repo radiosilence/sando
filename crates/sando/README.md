@@ -1,4 +1,4 @@
-# sando
+# sandō
 
 The library half of [sando](https://github.com/radiosilence/sando), a toolchain for server-rendered askama sites. It is optional: `sdo` works with any server that reads `SANDO_ADDR` and `SANDO_ASSETS`.
 

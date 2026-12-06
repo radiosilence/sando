@@ -29,8 +29,8 @@ msgstr ""
 "Patches antwortet."
 
 #: templates/index.html:6 templates/index.html:12
-msgid "sando with Datastar"
-msgstr "sando mit Datastar"
+msgid "sandō with Datastar"
+msgstr "sandō mit Datastar"
 
 #: templates/index.html:15
 msgctxt "Button"
@@ -40,4 +40,3 @@ msgstr "Eins dazu"
 #: templates/index.html:17
 msgid "Your name"
 msgstr "Dein Name"
-

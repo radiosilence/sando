@@ -1,4 +1,4 @@
-# sando with Go
+# sandō with Go
 
 The example site in Go, on the standard library alone: `html/template` renders the page, and `net/http` serves it with the published assets.
 

@@ -1,4 +1,4 @@
-# sando with Flask
+# sandō with Flask
 
 The example site in Python: Flask routes requests, Jinja renders the page, and gunicorn serves it. [uv](https://docs.astral.sh/uv/) installs the dependencies from `uv.lock` when the app first starts, and uses a Python of 3.12 or later, downloading one if there is none.
 

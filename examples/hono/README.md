@@ -1,4 +1,4 @@
-# sando with Hono
+# sandō with Hono
 
 The example site in TypeScript: [Hono](https://hono.dev) on Node, with the page written in Hono's `html` template literal. Node strips the types from `main.ts` and runs it as it is, so nothing is compiled.
 

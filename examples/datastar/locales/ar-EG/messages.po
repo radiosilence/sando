@@ -32,8 +32,8 @@ msgid ""
 msgstr "يسأل الزر والحقل الخادم، فيجيب بالقوالب نفسها على هيئة رقع."
 
 #: templates/index.html:6 templates/index.html:12
-msgid "sando with Datastar"
-msgstr "sando مع Datastar"
+msgid "sandō with Datastar"
+msgstr "sandō مع Datastar"
 
 #: templates/index.html:15
 msgctxt "Button"
@@ -43,4 +43,3 @@ msgstr "أضف واحدًا"
 #: templates/index.html:17
 msgid "Your name"
 msgstr "اسمك"
-

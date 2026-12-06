@@ -1,4 +1,4 @@
-# sando
+# sandō
 
 A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, crawls it into `dist/`, and during development (`sdo dev`, issue #12) brings each change into the open pages in place. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
 
