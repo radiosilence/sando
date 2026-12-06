@@ -1,0 +1,7 @@
+<p id="greeting">
+  {%- if name.is_empty() -%}
+    {{ __("Hello, whoever you are.") }}
+  {%- else -%}
+    {{ __("Hello, %{name}.").with("name", name) }}
+  {%- endif -%}
+</p>

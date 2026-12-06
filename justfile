@@ -31,13 +31,13 @@ audit:
     cargo audit
 
 # Run an example under sdo dev, as a site using sando would: the Rust one, or
-# `just dev go|flask|hono`. mise installs the example's tools from its own
+# `just dev datastar|go|flask|hono`. mise installs the example's tools from its own
 # mise.toml, without the repository's.
 dev example="minimal":
     cargo build -q --locked -p sando-cli
     cd examples/{{example}} && export MISE_CEILING_PATHS="$PWD/.." && mise install --quiet && mise exec -- ../../target/debug/sdo dev
 
-# Build the examples in other languages with sdo build and check what the
+# Build the examples but minimal with sdo build and check what the
 # crawl wrote, as CI does: all of them, or those named.
 examples *names:
     scripts/examples.sh {{names}}

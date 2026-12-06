@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="{{ locale.code }}" dir="{{ locale.direction }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ __("sando with Datastar") }}</title>
+    <link rel="canonical" href="{{ canonical }}">
+    <link rel="stylesheet" href="{{ stylesheet }}">
+    <script type="module" src="{{ script }}"></script>
+  </head>
+  <body data-signals:name="''">
+    <h1>{{ __("sando with Datastar") }}</h1>
+    <p>{{ __("The button and the field ask the server, which answers with the same templates as patches.") }}</p>
+    {{ count }}
+    <button data-on:click="@post('{{ locale.url("/increment") }}')">{{ __p("Button", "Add one") }}</button>
+    <p>
+      <input data-bind:name placeholder="{{ __("Your name") }}" data-on:input__debounce.200ms="@get('{{ locale.url("/greeting") }}')">
+    </p>
+    {{ greeting }}
+    <nav>
+      <ul>
+        {% for other in locales %}
+          <li><a href="{{ other.url("/") }}" hreflang="{{ other.code }}" lang="{{ other.code }}">{{ other.name }}</a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+  </body>
+</html>
