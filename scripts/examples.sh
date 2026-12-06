@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Builds each example in another language with this checkout's sdo, and checks
-# what the crawl wrote into its dist/: the page, linking the stylesheet by its
-# hashed name; the stylesheet, naming the image by its hashed name; robots.txt
-# under its own name; and nothing of sdo dev's client.
+# Builds each example but minimal, which the end-to-end tests build, with this
+# checkout's sdo, and checks what the crawl wrote into its dist/: the page,
+# linking the stylesheet by its hashed name; the stylesheet, naming the image
+# by its hashed name; robots.txt under its own name; and nothing of sdo dev's
+# client.
 #
 # Each example's tools come from its own mise.toml, which mise installs first.
-# The repository's mise.toml is not read, so nothing else is installed.
+# The repository's mise.toml is not read, so nothing else is installed; the
+# Rust example has none, and builds with the cargo on PATH.
 #
 #   scripts/examples.sh            every example
 #   scripts/examples.sh go hono    those named
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- go flask hono
+[ $# -gt 0 ] || set -- datastar go flask hono
 cargo build --quiet --locked -p sando-cli
 sdo=$PWD/target/debug/sdo
 export MISE_CEILING_PATHS=$PWD/examples

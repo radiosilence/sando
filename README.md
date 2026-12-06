@@ -17,7 +17,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
-An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript.
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, and in Rust again with Datastar and gettext.
 
 `sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -193,11 +193,12 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 ## Other languages
 
-`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site four ways, each with a README covering its setup, and CI builds every one with `sdo build`:
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, each with a README covering its setup, and CI builds every one with `sdo build`:
 
 | Example | Stack | Under `sdo dev` |
 |---|---|---|
 | `minimal` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
+| `datastar` | Rust: axum, askama, askama-datastar and askama-gettext | as `minimal`, and a template edit is extracted into the catalogues, which the restarted app loads |
 | `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
 | `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
 | `hono` | TypeScript: Hono on Node, which runs the TypeScript as it is | a restart; the page is written in code, so nothing shows before it |
@@ -239,6 +240,7 @@ crates/sando/       the library: config (discovery, parsing, CLDR names), build 
                     listener, Assets, and the pipeline's hashing and rewriting
 crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
 examples/minimal/   a site on sando, which the end-to-end tests build, serve and crawl
+examples/datastar/  the site with Datastar patches and gettext catalogues
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; scripts/examples.sh builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
@@ -247,7 +249,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the Rust example under `sdo dev`, and `just dev go`, `flask` or `hono` another. `just examples` builds the examples in other languages with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
+`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the Rust example under `sdo dev`, and `just dev datastar`, `go`, `flask` or `hono` another. `just examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
 
 ## Releasing
 

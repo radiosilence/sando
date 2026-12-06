@@ -437,12 +437,12 @@ fn dev_patches_and_restarts_an_app_it_does_not_build() {
             send.send(line).ok();
         }
     });
-    line(&lines, "sdo: serving", CHANGE_TIMEOUT);
+    line(&lines, "Serving http://", CHANGE_TIMEOUT);
 
     let edited = original.replace("Hello from a template", "Hello from an edited template");
     std::fs::write(&template, edited).expect("editing the template");
     line(&lines, "literal edit", CHANGE_TIMEOUT);
-    line(&lines, "sdo: rebuilt", CHANGE_TIMEOUT);
+    line(&lines, "Rebuilt in", CHANGE_TIMEOUT);
     let (_, page) = get(addr, "/", &[]);
     assert!(
         page.contains("Hello from an edited template"),

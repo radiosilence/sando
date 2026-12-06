@@ -1,0 +1,26 @@
+[package]
+name = "datastar-example"
+description = "The example site on axum, askama, Datastar and gettext: patches over server-sent events and catalogues extracted under sdo dev"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askama.workspace = true
+askama_datastar = "0.3.2"
+askama_gettext = "0.1"
+axum.workspace = true
+# ICU4X shares its plural data through an Rc unless `sync` is on, which
+# leaves askama_gettext's Catalogs neither Send nor Sync.
+icu_provider = { version = "2", default-features = false, features = ["sync"] }
+sando = { workspace = true, features = ["listener", "assets"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

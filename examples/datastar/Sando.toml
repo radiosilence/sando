@@ -1,0 +1,30 @@
+[site]
+origin = "https://example.com"
+
+[app]
+package = "datastar-example"
+bin = "datastar-example"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[i18n]
+source = "en-GB"
+# The source locale at /, as most sites have it; the others under their code.
+prefix = "except-source"
+catalogues = "locales/{locale}/messages.po"
+locales = ["en-GB", "de-DE", "ar-EG"]
+
+[prerender]
+entries = ["/{locale}/", "/robots.txt"]
+
+# Extraction writes the catalogues the app reads, so it runs under sdo dev
+# alone: a build that ran it would be rewriting its own input. A changed
+# catalogue is a file cargo compiles nothing for, so the app restarts and
+# loads it.
+[[steps]]
+name = "messages"
+dev = "cargo run --quiet -p datastar-example --bin extract"
+on = ["templates/**"]
