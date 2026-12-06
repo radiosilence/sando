@@ -1,0 +1,1 @@
+- **The `sdo dev` test of an app it does not build waits for the current status lines.** It waited for `sdo: serving`, which is no longer printed, and timed out.

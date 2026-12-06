@@ -1,0 +1,1 @@
+- **A Datastar and gettext example.** `examples/datastar` is the site on askama-datastar and askama-gettext; under `sdo dev` a step extracts the templates' messages into the catalogues, which the restarted app loads.
