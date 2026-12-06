@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- **A Datastar and gettext example.** `examples/datastar` is the site on askama-datastar and askama-gettext; under `sdo dev` a step extracts the templates' messages into the catalogues, which the restarted app loads.
+
+### Internal
+
+- **The `sdo dev` test of an app it does not build waits for the current status lines.** It waited for `sdo: serving`, which is no longer printed, and timed out.
+
 ## 0.3.0
 
 ### Added
