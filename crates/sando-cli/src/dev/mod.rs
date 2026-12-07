@@ -540,13 +540,17 @@ impl Session {
             Ok(watching) => self.watching = watching,
             Err(error) => self.misconfigured(format!("{error:#}")),
         }
-        if (&layout.roots, &layout.staging, &layout.excluded)
-            != (
-                &self.layout.roots,
-                &self.layout.staging,
-                &self.layout.excluded,
-            )
-        {
+        if (
+            &layout.roots,
+            &layout.files,
+            &layout.staging,
+            &layout.excluded,
+        ) != (
+            &self.layout.roots,
+            &self.layout.files,
+            &self.layout.staging,
+            &self.layout.excluded,
+        ) {
             match watch::spawn(
                 &layout.roots,
                 &layout.files,

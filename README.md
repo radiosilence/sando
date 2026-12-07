@@ -78,6 +78,8 @@ Steps write sources and the app reads published names, so they are separate dire
 
 - **Links are followed** from HTML (`href`, `src`, `srcset`, `poster`, and a meta's `content`, which carries Open Graph URLs), stylesheets (`url()`, `@import`) and JSON responses such as a web manifest (strings that are paths, and relative `src` and `start_url`). Only the app's own paths are followed: root paths, relative paths and absolute URLs on `[site].origin`.
 - **An HTML response is a page**, written as `<path>/index.html`; anything else is written at its path. `/cv` and `/cv/` are one page, fetched as first found.
+- **Links are read from tags alone**, so markup shown as text in a code sample, a comment or a script is not followed.
+- **`[prerender].skip`** lists path prefixes the crawl does not follow, for links only the running app can answer, such as a demo's endpoints.
 - **A page whose path names an HTML file**, such as `/privacy.html`, is written at that path, since a static host answers it with the file.
 - **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
 
@@ -120,6 +122,7 @@ place = "Maldives"
 
 [prerender]
 entries = ["/{locale}/", "/robots.txt"]
+skip = ["/stub/"]                # links the crawl does not follow
 
 [[steps]]                        # `{assets}` and $SANDO_ASSETS are the staging directory
 name = "tailwind"

@@ -1,0 +1,1 @@
+- **The crawl reads links from tags alone.** Markup shown as text in a code sample, a comment or a script was followed as a link.

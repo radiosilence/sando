@@ -158,6 +158,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 crawl::crawl(
                     addr,
                     &project.entries,
+                    &project.config.prerender.skip,
                     project.config.site.origin.as_deref(),
                     &dist,
                 )
