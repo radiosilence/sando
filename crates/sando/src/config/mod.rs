@@ -164,6 +164,11 @@ pub struct Prerender {
     /// `[i18n].locales`.
     #[serde(default)]
     pub entries: Vec<String>,
+    /// Paths the crawl does not follow, as prefixes: `/stub/` leaves every
+    /// path under it alone. For links a static copy cannot answer, such as a
+    /// demo's endpoints that only the running app serves.
+    #[serde(default)]
+    pub skip: Vec<String>,
 }
 
 /// An external tool the asset pipeline runs. `{assets}` in a command is the
@@ -191,6 +196,12 @@ pub struct Step {
 pub struct Dev {
     /// Where `sdo dev` listens.
     pub addr: Option<SocketAddr>,
+    /// Files and directories outside the site that the app reads as it
+    /// runs, relative to `Sando.toml`: documentation kept elsewhere in a
+    /// repository, say. `sdo dev` watches them and restarts the app when one
+    /// changes, as for a file beside `Sando.toml`.
+    #[serde(default)]
+    pub watch: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -386,6 +397,13 @@ fn is_origin(origin: &str) -> bool {
 
 /// What serde cannot check: how keys relate, and what they point at.
 fn check(config: &Config, root: &Path) -> Result<Launch, String> {
+    for (i, prefix) in config.prerender.skip.iter().enumerate() {
+        if !prefix.starts_with('/') {
+            return Err(format!(
+                "prerender.skip[{i}]: {prefix:?} is not a path; it starts with `/`"
+            ));
+        }
+    }
     let app = &config.app;
     let launch = match (&app.package, &app.command) {
         (Some(package), None) => {

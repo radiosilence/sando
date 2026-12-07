@@ -1,0 +1,1 @@
+- **`[prerender].skip` names paths the crawl does not follow**, for links only the running app answers, such as a demo's endpoints.

@@ -1,0 +1,1 @@
+- **A page whose path names an HTML file is written at that path.** `/privacy.html` was written as `privacy.html/index.html`, which a static host does not answer.

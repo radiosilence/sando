@@ -30,11 +30,14 @@ const LONGEST: Duration = Duration::from_millis(300);
 /// Starts watching, returning batches of changed paths, each canonical.
 ///
 /// Each of `roots` is watched as git sees it (the site, and a package the app
-/// depends on by path from elsewhere); `staging` is watched whole, ignore
-/// rules or not; `excluded` (the cargo target directory, `dist/`) is never
-/// watched, whatever git says.
+/// depends on by path from elsewhere); each of `files` outside them by its
+/// directory alone, so naming a file at the top of a repository does not
+/// watch the repository; `staging` is watched whole, ignore rules or not;
+/// `excluded` (the cargo target directory, `dist/`) is never watched,
+/// whatever git says.
 pub fn spawn(
     roots: &[PathBuf],
+    files: &[PathBuf],
     staging: &Path,
     excluded: Vec<PathBuf>,
 ) -> anyhow::Result<mpsc::UnboundedReceiver<Vec<PathBuf>>> {
@@ -50,6 +53,17 @@ pub fn spawn(
         rules.walk(root, &mut dirs);
     }
     rules.walk(staging, &mut dirs);
+    let mut walked: Vec<PathBuf> = roots.to_vec();
+    walked.push(staging.to_owned());
+    dirs.extend(
+        files
+            .iter()
+            .filter_map(|file| file.parent())
+            .filter(|dir| !walked.iter().any(|root| dir.starts_with(root)))
+            .map(Path::to_owned),
+    );
+    dirs.sort();
+    dirs.dedup();
     add(&mut watcher, &mut watched, dirs)?;
 
     let (batches, receiver) = mpsc::unbounded_channel();
@@ -70,7 +84,10 @@ pub fn spawn(
             let mut changed = Vec::new();
             for path in paths {
                 if path.is_dir() {
-                    if rules.ignored(&path, true) {
+                    // Beside a file watched on its own, nothing more is.
+                    if rules.ignored(&path, true)
+                        || !walked.iter().any(|root| path.starts_with(root))
+                    {
                         continue;
                     }
                     // Watched afresh even if it was before: a directory

@@ -43,6 +43,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 | Anything cargo compiles: Rust, templates, `Sando.toml` | Rebuilt, started, switched to. `sdo` also reads `Sando.toml` again itself, restaging the assets and restarting the steps. |
 | Any other file that git does not ignore, beside `Sando.toml`, in the app's package or in a package it depends on by path (wherever that is): Typst or Markdown read at startup, catalogues, fonts | cargo reports nothing to compile, so the app is restarted from the same binary. No list of the files an app reads is needed. An app run by `[app].command` has no cargo to ask, and is rebuilt and restarted. |
 | An asset, or what a step writes into the staging directory | Republished; no restart. `sando::Assets` re-reads the manifest in a debug build. |
+| A file or directory in `[dev].watch`: content the app reads from outside the site, such as documentation elsewhere in the repository | The app is restarted, as for a file beside `Sando.toml`. A file named there is watched alone, not the directory it is in. |
 | A file matching a step's `on` | The step's `dev` command runs; a `watch` command runs for the whole session and sees it itself. The file is the step's, so when cargo compiles nothing for it the app is left running. |
 
 While cargo builds, a bar sweeps across the top of each open page and a badge in its corner says so. Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A page a form's submission rendered is left as it is, since fetching its URL again would not render it. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
@@ -77,6 +78,9 @@ Steps write sources and the app reads published names, so they are separate dire
 
 - **Links are followed** from HTML (`href`, `src`, `srcset`, `poster`, and a meta's `content`, which carries Open Graph URLs), stylesheets (`url()`, `@import`) and JSON responses such as a web manifest (strings that are paths, and relative `src` and `start_url`). Only the app's own paths are followed: root paths, relative paths and absolute URLs on `[site].origin`.
 - **An HTML response is a page**, written as `<path>/index.html`; anything else is written at its path. `/cv` and `/cv/` are one page, fetched as first found.
+- **Links are read from tags alone**, so markup shown as text in a code sample, a comment or a script is not followed.
+- **`[prerender].skip`** lists path prefixes the crawl does not follow, for links only the running app can answer, such as a demo's endpoints.
+- **A page whose path names an HTML file**, such as `/privacy.html`, is written at that path, since a static host answers it with the file.
 - **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
 
 - **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
@@ -118,6 +122,7 @@ place = "Maldives"
 
 [prerender]
 entries = ["/{locale}/", "/robots.txt"]
+skip = ["/stub/"]                # links the crawl does not follow
 
 [[steps]]                        # `{assets}` and $SANDO_ASSETS are the staging directory
 name = "tailwind"
@@ -132,6 +137,7 @@ on = ["templates/**"]
 
 [dev]
 addr = "127.0.0.1:3000"
+watch = ["../docs"]              # read by the app, outside the site: restarts it on a change
 
 [ext.cv]                         # the app's own table
 source = "content/cv.typ"

@@ -12,7 +12,10 @@
 //! `/cv` and `/cv/` are one page written to one file, so a path is keyed
 //! without its trailing slash and fetched as first found. An HTML response is
 //! a page, written as `<path>/index.html`; anything else is written at its
-//! path. Redirects are not followed: a static host would answer the path
+//! path, as is a page whose path names an HTML file (`/privacy.html`).
+//! Links are read only from tags, never from text or a script, so a code
+//! sample showing markup is not followed. `[prerender].skip` names paths
+//! that are not followed at all. Redirects are not followed: a static host would answer the path
 //! with a page, not a redirect, so any status but 200 fails the build, after
 //! the crawl has found every such path.
 //!
@@ -86,6 +89,7 @@ impl Kind {
 pub fn crawl(
     addr: SocketAddr,
     entries: &[String],
+    skip: &[String],
     origin: Option<&str>,
     dist: &Path,
 ) -> anyhow::Result<Summary> {
@@ -147,6 +151,9 @@ pub fn crawl(
         let text = std::str::from_utf8(&body).unwrap_or_default();
         for link in links(kind, text) {
             if let Some(target) = internal(&link, &path, origin)
+                && !skip
+                    .iter()
+                    .any(|prefix| target.starts_with(prefix.as_str()))
                 && !found_in.contains_key(&key(&target))
             {
                 found_in.insert(key(&target), path.clone());
@@ -201,8 +208,62 @@ const ATTRIBUTES: &[&str] = &["href", "src", "srcset", "poster", "content"];
 /// whitespace, so `data-src` is not read as `src`, and `content` only when
 /// its value is a root path or an absolute URL.
 fn html_links(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for tag in tags(html) {
+        tag_links(tag, &mut out);
+    }
+    out
+}
+
+/// Each start tag's text, from its name to before its `>`, skipping
+/// comments and the contents of `script` and `style`, which are not markup.
+fn tags(html: &str) -> Vec<&str> {
     let bytes = html.as_bytes();
     let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(offset) = html[at..].find('<') {
+        let start = at + offset + 1;
+        if html[start..].starts_with("!--") {
+            at = html[start..]
+                .find("-->")
+                .map_or(html.len(), |end| start + end + 3);
+            continue;
+        }
+        if !bytes.get(start).is_some_and(u8::is_ascii_alphabetic) {
+            at = start;
+            continue;
+        }
+        let mut quote = None;
+        let mut end = html.len();
+        for (i, &byte) in bytes.iter().enumerate().skip(start) {
+            match (quote, byte) {
+                (None, b'"' | b'\'') => quote = Some(byte),
+                (Some(open), _) if byte == open => quote = None,
+                (None, b'>') => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let tag = &html[start..end];
+        out.push(tag);
+        at = (end + 1).min(html.len());
+        let name: String = tag
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if matches!(name.as_str(), "script" | "style") {
+            let close = format!("</{name}");
+            at = find_ignoring_case(html, &close, at).unwrap_or(html.len());
+        }
+    }
+    out
+}
+
+fn tag_links(html: &str, out: &mut Vec<String>) {
+    let bytes = html.as_bytes();
     for name in ATTRIBUTES {
         let mut from = 0;
         while let Some(found) = find_ignoring_case(html, name, from) {
@@ -232,7 +293,6 @@ fn html_links(html: &str) -> Vec<String> {
             }
         }
     }
-    out
 }
 
 fn find_ignoring_case(haystack: &str, needle: &str, from: usize) -> Option<usize> {
@@ -375,8 +435,8 @@ fn key(path: &str) -> String {
 }
 
 /// Where the response at `key` is written: a page as `index.html` in its
-/// directory, anything else at its path, each segment percent-decoded as a
-/// static host decodes the request.
+/// directory unless its path already names an HTML file, anything else at its
+/// path, each segment percent-decoded as a static host decodes the request.
 fn file_for(dist: &Path, key: &str, kind: Kind) -> anyhow::Result<PathBuf> {
     let mut file = dist.to_owned();
     for segment in key.split('/').filter(|s| !s.is_empty()) {
@@ -388,7 +448,11 @@ fn file_for(dist: &Path, key: &str, kind: Kind) -> anyhow::Result<PathBuf> {
         }
         file.push(segment.as_ref());
     }
+    let named = Path::new(key)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
     match kind {
+        Kind::Page if named => Ok(file),
         Kind::Page => Ok(file.join("index.html")),
         _ if key == "/" => {
             bail!("/ answered with something other than HTML, which dist/ cannot hold")
@@ -411,14 +475,22 @@ mod tests {
             html_links(html),
             [
                 "/a",
-                "/e.css",
-                "/g?x=1&y=2",
                 "/b.png",
                 "/c.png",
                 "/d.png",
-                "https://example.com/f.png"
+                "/e.css",
+                "https://example.com/f.png",
+                "/g?x=1&y=2"
             ]
         );
+    }
+
+    #[test]
+    fn markup_shown_as_text_or_written_by_a_script_is_not_a_link() {
+        let html = r#"<pre>&lt;a href=&#34;/shown&#34;&gt; href=/also-shown</pre>
+<script>const a = "<a href='/scripted'>"; if (1 < 2) {}</script><!-- <a href="/commented"> -->
+<a title="a > b" href="/real">x</a>"#;
+        assert_eq!(html_links(html), ["/real"]);
     }
 
     #[test]
@@ -462,6 +534,10 @@ mod tests {
         assert_eq!(
             at("/de-DE", Kind::Page),
             Path::new("/dist/de-DE/index.html")
+        );
+        assert_eq!(
+            at("/privacy.html", Kind::Page),
+            Path::new("/dist/privacy.html")
         );
         assert_eq!(
             at("/robots.txt", Kind::Other),
