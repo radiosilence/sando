@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "datastar-example"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "askama",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "minimal"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "askama",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "sando"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "http",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "sando-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",

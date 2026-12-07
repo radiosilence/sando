@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- **`[dev].watch` names what the app reads from outside the site.** `sdo dev` restarts the app when one changes, as for a file beside `Sando.toml`; a file named there is watched alone, not the directory it is in.
+- **`[prerender].skip` names paths the crawl does not follow**, for links only the running app answers, such as a demo's endpoints.
+
+### Changed
+
+- **sandō is written with its macron** wherever it names the project; identifiers such as the crate names and `Sando.toml` keep the ASCII spelling.
+
+### Fixed
+
+- **A page whose path names an HTML file is written at that path.** `/privacy.html` was written as `privacy.html/index.html`, which a static host does not answer.
+- **The crawl reads links from tags alone.** Markup shown as text in a code sample, a comment or a script was followed as a link.
+
 ## 0.4.0
 
 ### Added
