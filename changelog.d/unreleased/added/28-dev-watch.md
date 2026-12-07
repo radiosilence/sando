@@ -1,0 +1,1 @@
+- **`[dev].watch` names what the app reads from outside the site.** `sdo dev` restarts the app when one changes, as for a file beside `Sando.toml`; a file named there is watched alone, not the directory it is in.
