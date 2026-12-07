@@ -72,7 +72,12 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     }
     prepare(&project, &layout).await?;
     let watching = Watching::start(&project, &layout)?;
-    let changes = watch::spawn(&layout.roots, &layout.staging, layout.excluded.clone())?;
+    let changes = watch::spawn(
+        &layout.roots,
+        &layout.files,
+        &layout.staging,
+        layout.excluded.clone(),
+    )?;
     let shared = Arc::new(Shared::new());
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
     status::say(
@@ -290,6 +295,18 @@ impl Layout {
             }
             Launch::Command { .. } => vec![root.clone()],
         };
+        let mut app = app;
+        for path in &project.config.dev.watch {
+            let path =
+                canonical(&root.join(path)).with_context(|| format!("[dev].watch: {path:?}"))?;
+            if path.is_dir() {
+                if !app.iter().any(|dir| path.starts_with(dir)) {
+                    app.push(path);
+                }
+            } else {
+                files.push(path);
+            }
+        }
         let mut roots = vec![watch];
         for dir in &app {
             if !roots.iter().any(|root| dir.starts_with(root)) {
@@ -530,7 +547,12 @@ impl Session {
                 &self.layout.excluded,
             )
         {
-            match watch::spawn(&layout.roots, &layout.staging, layout.excluded.clone()) {
+            match watch::spawn(
+                &layout.roots,
+                &layout.files,
+                &layout.staging,
+                layout.excluded.clone(),
+            ) {
                 Ok(changes) => self.changes = changes,
                 Err(error) => self.misconfigured(format!("{error:#}")),
             }

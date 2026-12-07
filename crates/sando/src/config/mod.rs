@@ -191,6 +191,12 @@ pub struct Step {
 pub struct Dev {
     /// Where `sdo dev` listens.
     pub addr: Option<SocketAddr>,
+    /// Files and directories outside the site that the app reads as it
+    /// runs, relative to `Sando.toml`: documentation kept elsewhere in a
+    /// repository, say. `sdo dev` watches them and restarts the app when one
+    /// changes, as for a file beside `Sando.toml`.
+    #[serde(default)]
+    pub watch: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
