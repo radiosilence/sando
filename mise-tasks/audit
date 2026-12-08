@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Check Cargo.lock against the RustSec advisory database; ignores live in .cargo/audit.toml"
+set -euo pipefail
+cargo audit

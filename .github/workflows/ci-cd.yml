@@ -31,6 +31,9 @@ permissions:
   contents: read
 
 env:
+  # A task runs with the tools its job installed, never installing the rest
+  # of mise.toml on the way.
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
   CARGO_TERM_COLOR: always
 
 # A pull request's newer push cancels its older run; on main, a newer push
@@ -38,7 +41,7 @@ env:
 # group of its own and is never cancelled, and nor is a manual run, which is
 # how a failed release is retried. The group is chosen before any job runs, so
 # it cannot ask `changes`. A push may release when its head commit is titled
-# `release: ` (as `just release` names its pull request) or changes
+# `release: ` (as `mise run release` names its pull request) or changes
 # `Cargo.toml`: the second catches a version bump merged under any other
 # title, at the cost of also keeping a dependency change from being cancelled.
 concurrency:
@@ -89,7 +92,7 @@ jobs:
         run: |
           rust=true changelog=true workflows=true deps=true release=false
           # The workspace version, which every other version follows
-          # (scripts/versions.py).
+          # (mise-tasks/versions).
           version_of() { sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' | head -1; }
           base=HEAD^1
           if [ "$EVENT" = "push" ]; then
@@ -129,7 +132,7 @@ jobs:
               # Only a 404 means the version is not out. Any other failure
               # stops the run: guessing either way releases twice or never.
               # A version releases only once CHANGELOG.md has its section,
-              # which `just release` writes; 0.0.0 never has one. A bump
+              # which `mise run release` writes; 0.0.0 never has one. A bump
               # merged without it is a mistake worth failing on; a manual run
               # without it has nothing to release.
               if [ "$REF" = refs/heads/main ] && { [ "$EVENT" = workflow_dispatch ] || [ "$bumped" = true ]; }; then
@@ -157,7 +160,7 @@ jobs:
             echo "changes since $(git rev-parse --short "$base"):"
             printf '%s\n' "$files" | sed 's/^/  /'
             # Anything cargo compiles or that decides how, and the examples,
-            # which the end-to-end tests and scripts/examples.sh build.
+            # which the end-to-end tests and mise-tasks/examples build.
             touches '^crates/|^examples/|^Cargo\.(toml|lock)$|^\.cargo/|^mise\.toml$|^\.github/' || rust=false
             touches '^\.github/(workflows|actions)/' || workflows=false
             # A new advisory can land on any day against an unchanged
@@ -178,7 +181,7 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
   # Formatting, clippy over every target with warnings as errors, the tests and
-  # the examples in other languages: what `just check` runs. The tests include
+  # the examples in other languages: what `mise run check` runs. The tests include
   # `sdo serve` on the example, a release build into target/e2e, which the
   # cache keeps. Each step runs however an earlier one went, so one push
   # reports every failure.
@@ -209,7 +212,7 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --locked
-      # mise alone: scripts/examples.sh installs each example's tools from its
+      # mise alone: mise-tasks/examples installs each example's tools from its
       # own mise.toml, and the repository's are not needed.
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
@@ -221,7 +224,7 @@ jobs:
         # anonymous requests by the runner's address.
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/examples.sh
+        run: mise-tasks/examples
       # What docs.rs builds, with broken intra-doc links as errors.
       - name: Docs
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
@@ -263,9 +266,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 scripts/versions.py
+      - run: mise-tasks/versions
 
-  # CHANGELOG.md is generated from changelog.d/ (scripts/changelog.py). A pull
+  # CHANGELOG.md is generated from changelog.d/ (mise-tasks/changelog/_default). A pull
   # request adds fragments without regenerating it, so only its fragments and
   # the released versions are checked; one that writes CHANGELOG.md, as a
   # release does, must write exactly what the fragments make.
@@ -279,14 +282,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - run: python3 -m unittest scripts/test_changelog.py
+      - run: mise-tasks/changelog/test
       - env:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = "pull_request" ] && [ "$(git diff --name-only HEAD^1 HEAD | grep -cx CHANGELOG.md)" -gt 0 ]; then
-            python3 scripts/changelog.py --check
+            mise-tasks/changelog/_default --check
           else
-            python3 scripts/changelog.py --lint
+            mise-tasks/changelog/_default --lint
           fi
 
   actionlint:

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Everything CI checks short of the audit and the release builds"
+#
+# Everything CI checks short of the audit and the release builds: formatting,
+# clippy with warnings as errors, the tests (which build and serve the
+# example), the examples in other languages, the changelog, the versions and
+# the workflows.
+set -euo pipefail
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+mise-tasks/examples
+mise-tasks/changelog/test
+mise-tasks/changelog/_default --lint
+mise-tasks/versions
+actionlint
