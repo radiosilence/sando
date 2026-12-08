@@ -4,7 +4,7 @@ The example site on the stack sandō was written for: axum serves it, askama ren
 
 ## Running it
 
-From this directory, with `sdo` built from the repository (`just dev datastar` from the root does the same):
+From this directory, with `sdo` built from the repository (`mise run dev datastar` from the root does the same):
 
 ```sh
 sdo dev      # http://127.0.0.1:3000, brought up to date as files change

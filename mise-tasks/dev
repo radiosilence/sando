@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Run an example under sdo dev, as a site using sandō would"
+#USAGE arg "[example]" default="minimal"
+#
+# Run an example under sdo dev, as a site using sandō would: the Rust one, or
+# `mise run dev datastar|go|flask|hono`. mise installs the example's tools from its own
+# mise.toml, without the repository's.
+set -euo pipefail
+cargo build -q --locked -p sando-cli
+(cd examples/${usage_example} && export MISE_CEILING_PATHS="$PWD/.." && mise install --quiet && mise exec -- ../../target/debug/sdo dev)

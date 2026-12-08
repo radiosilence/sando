@@ -4,7 +4,7 @@ A toolchain for server-rendered sites, written for Rust and [askama](https://git
 
 ## Why
 
-A site that renders on request and also prerenders needs a development loop and one description of itself: its origin, its locales and their names, the paths to crawl, the steps that build its assets. Without a toolchain those end up spread across a justfile, a file server, a watcher and a hand-written locale table that drifts from the catalogues on disk. Frameworks that solve this (Leptos, Dioxus, Loco) bring their own app model; sandō keeps the app a plain axum binary and puts the site's description in one file both the toolchain and the app read.
+A site that renders on request and also prerenders needs a development loop and one description of itself: its origin, its locales and their names, the paths to crawl, the steps that build its assets. Without a toolchain those end up spread across a mise-tasks/, a file server, a watcher and a hand-written locale table that drifts from the catalogues on disk. Frameworks that solve this (Leptos, Dioxus, Loco) bring their own app model; sandō keeps the app a plain axum binary and puts the site's description in one file both the toolchain and the app read.
 
 The design, the alternatives it rejects and the plan are in [#1](https://github.com/radiosilence/sando/issues/1).
 
@@ -248,18 +248,18 @@ crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build
 examples/minimal/   a site on sandō, which the end-to-end tests build, serve and crawl
 examples/datastar/  the site with Datastar patches and gettext catalogues
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
-                    TypeScript; scripts/examples.sh builds each with sdo build
+                    TypeScript; mise run examples builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
 changelog.d/        changelog fragments (CHANGELOG.md is generated)
 ```
 
 ## Development
 
-`just` lists the tasks. `just check` runs what CI runs short of the audit and release builds; `just fast` runs the checks that take seconds; `just dev` runs the Rust example under `sdo dev`, and `just dev datastar`, `go`, `flask` or `hono` another. `just examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
+mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
 
 ## Releasing
 
-`just release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised), publishes `sando` and then `sando-cli` to crates.io through trusted publishing, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. A version releases only once `CHANGELOG.md` has its `## <version>` section, which the release pull request writes: a push to main that changes the version without one fails, and a manual run without one releases nothing.
+`mise run release patch|minor|major` (or the `Release` workflow) opens a `release-vX.Y.Z` pull request that bumps every version and cuts the changelog. Merging it is the release: CI builds `sdo` for Linux (x86_64 and aarch64, static musl) and macOS (aarch64, signed and notarised), publishes `sando` and then `sando-cli` to crates.io through trusted publishing, and publishes the GitHub release with the archives attached. Tags are never pushed by hand. A version releases only once `CHANGELOG.md` has its `## <version>` section, which the release pull request writes: a push to main that changes the version without one fails, and a manual run without one releases nothing.
 
 ## Licence
 

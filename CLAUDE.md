@@ -14,11 +14,11 @@ Work in pull requests, squash-merged. Commits are signed. Merge `main` into a br
 
 ## Changelog
 
-Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is written only by the release (`scripts/release.sh` runs `changelog.py --release`): a pull request adds its fragment and leaves `CHANGELOG.md` alone, so two open PRs never conflict over it. `just changelog --stdout` previews it. `scripts/changelog.py` and `scripts/test_changelog.py` are kōan's, byte for byte.
+Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is written only by the release (`mise run release` runs `changelog.py --release`): a pull request adds its fragment and leaves `CHANGELOG.md` alone, so two open PRs never conflict over it. `mise run changelog --stdout` previews it. `mise run changelog` and `mise run changelog:test` are kōan's, byte for byte.
 
 ## Releasing
 
-`just release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN` and the Apple signing secrets, and fails without them. crates.io is reached by trusted publishing (both crates trust `ci-cd.yml` in this repository), so no registry token is stored.
+`mise run release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN` and the Apple signing secrets, and fails without them. crates.io is reached by trusted publishing (both crates trust `ci-cd.yml` in this repository), so no registry token is stored.
 
 ## CI/CD
 
@@ -26,7 +26,7 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 
 ## Check
 
-`just check` runs what CI runs short of the audit and release builds. `just fast` is the pre-push check.
+`mise run check` runs what CI runs short of the audit and release builds. `mise run fast` is the pre-push check.
 
 ## Invariants
 
@@ -61,4 +61,4 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging, steps, publishing), `app.rs` (cargo build, launch, readiness, signals), `crawl.rs` (`sdo build`'s crawl).
 - `crates/sando-cli/src/dev/`: `sdo dev`. `mod.rs` (the session: sorting changes, builds, swaps, steps), `proxy.rs` (forwarding, injection, the event stream), `instance.rs` (one running app), `cargo.rs` (the debug build and its diagnostics), `watch.rs` (watching what git does not ignore), `literal.rs` (literal template edits), `page.rs` (the HTML it writes), `client.js` (the browser side) and `idiomorph.js` (vendored, 0BSD).
 - `crates/sando-cli/tests/dev.rs`, `serve.rs` and `build.rs`: `sdo dev`, `sdo serve` and `sdo build`, end to end; `dev.rs` copies the example into a package of its own to edit it. An app `sdo` does not build is `tests/stub`: the test binary run again by `[app].command` as a static file server that can ignore a signal, record the one that stopped it, or quit after one request, so the tests need no other language installed. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
-- `examples/minimal/`: the example site, in Rust. `examples/datastar/`: the same site on askama-datastar and askama-gettext, whose `messages` step extracts the templates' messages into its catalogues under `sdo dev`. `examples/go/`, `flask/` and `hono/`: the same site in Go, Python and TypeScript, each with its tools in its own `mise.toml`; `scripts/examples.sh` builds them with `sdo build` and checks `dist/`, in CI's `check` job and `just check`. They are not workspace members, which is why `members` names `examples/minimal` and `examples/datastar` rather than a glob.
+- `examples/minimal/`: the example site, in Rust. `examples/datastar/`: the same site on askama-datastar and askama-gettext, whose `messages` step extracts the templates' messages into its catalogues under `sdo dev`. `examples/go/`, `flask/` and `hono/`: the same site in Go, Python and TypeScript, each with its tools in its own `mise.toml`; `mise run examples` builds them with `sdo build` and checks `dist/`, in CI's `check` job and `mise run check`. They are not workspace members, which is why `members` names `examples/minimal` and `examples/datastar` rather than a glob.
