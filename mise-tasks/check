@@ -10,7 +10,6 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 mise-tasks/examples
-mise-tasks/changelog/test
-mise-tasks/changelog/_default --lint
+mise run changelog --lint
 mise-tasks/versions
 actionlint

@@ -10,7 +10,7 @@ sando at that version, so every place that states it must agree:
   is what sando-cli's published manifest asks crates.io for.
 
 The lockfile's entries for the workspace's crates follow the manifests;
-`cargo update --workspace` (run by mise-tasks/release) writes them, and
+`cargo update --workspace` (run by `mise run release`) writes them, and
 `cargo build --locked` fails when they lag.
 
 Usage:
