@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Prerender: crawl the app and write every response to dist/"
+#
+# Arguments go to sdo.
+set -euo pipefail
+exec sdo build "$@"

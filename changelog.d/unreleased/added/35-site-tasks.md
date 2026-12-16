@@ -1,0 +1,1 @@
+- **`dev`, `serve` and `build` as mise tasks.** A site includes `tasks/` from this repository and gets the same commands under `mise run` as every other project, without a copy of its own.
