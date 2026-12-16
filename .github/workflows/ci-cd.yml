@@ -109,7 +109,7 @@ jobs:
           fi
           # Whether this run releases, the one answer every release job reads.
           # A pull request: a release PR (branch `release-v*`, or a version
-          # change), which builds everything and publishes nothing. A push to
+          # change), which runs every check and builds nothing. A push to
           # main: it changes the version (against the commit before, not the
           # diff base) and that version is not out yet, so a push landing while
           # a release runs does not release that version a second time. A
@@ -239,12 +239,14 @@ jobs:
   # What `cargo publish` uploads, built as crates.io will see it: a file left
   # out of the package, or a dependency that only resolves locally, fails here
   # rather than in the middle of a release. `--workspace` packages sando-cli
-  # against the sando packaged beside it, before either is on crates.io.
+  # against the sando packaged beside it, before either is on crates.io. On
+  # main alone, since a pull request builds no packages; a release waits for it
+  # through `Checks`.
   package:
     name: Package
     runs-on: ubuntu-24.04
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && github.event_name != 'pull_request'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -368,11 +370,10 @@ jobs:
   # and cargo-binstall (sando-cli's `[package.metadata.binstall]`): each
   # tarball holds `sdo` at its root and is named `sdo-<target>.tar.gz`.
   #
-  # Check covers the code on Linux, so only a release, a release pull request
-  # (which builds unsigned, so a broken platform fails before the version
-  # merges rather than half way through publishing) and the schedule (these
-  # runners' only cache, which would otherwise always have expired by the next
-  # release) take these runners. A release signs and notarises the macOS
+  # Never on a pull request: a push to main that changes the code builds every
+  # platform, so one that has broken shows there and is fixed forward before a
+  # release. So does the schedule, which keeps these runners' caches from
+  # expiring. A release also signs and notarises the macOS
   # binary, so it runs from a browser download without clearing quarantine;
   # the notarise action fails when its secrets are missing rather than letting
   # an unsigned binary ship. Started by `changes` rather than after `Checks`:
@@ -382,7 +383,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     needs: [changes, make-room]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.release == 'true' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event_name != 'pull_request' && needs.changes.outputs.rust == 'true' }}
     strategy:
       # A transient failure on one platform should not cancel the others.
       fail-fast: false
@@ -396,7 +397,7 @@ jobs:
             runner: macos-latest
     env:
       TARGET: ${{ matrix.target }}
-      SHIP: ${{ github.event_name != 'pull_request' && needs.changes.outputs.release == 'true' }}
+      SHIP: ${{ needs.changes.outputs.release == 'true' }}
     defaults:
       run:
         shell: bash

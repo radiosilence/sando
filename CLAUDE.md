@@ -22,7 +22,7 @@ Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<
 
 ## CI/CD
 
-One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only required status. `changes` decides the domains (`rust`, `changelog`, `workflows`, `deps`); a new top-level source directory must be added to its `rust` allowlist.
+One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only required status. `changes` decides the domains (`rust`, `changelog`, `workflows`, `deps`); a new top-level source directory must be added to its `rust` allowlist. A pull request, a release's included, runs the checks on Linux and builds nothing; the crates are packaged and `sdo` is built for every platform on main.
 
 ## Check
 
