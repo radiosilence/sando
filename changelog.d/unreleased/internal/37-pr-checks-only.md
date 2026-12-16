@@ -1,0 +1,1 @@
+- **Pull requests run the checks on Linux and build nothing.** The crates are packaged and `sdo` is built for every platform on pushes to main that change the code.
