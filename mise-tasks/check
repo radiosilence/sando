@@ -3,13 +3,14 @@
 #
 # Everything CI checks short of the audit and the release builds: formatting,
 # clippy with warnings as errors, the tests (which build and serve the
-# example), the examples in other languages, the changelog, the versions and
+# example), the examples in other languages, `sdo dev` in Chrome, the changelog, the versions and
 # the workflows.
 set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 mise-tasks/examples
+mise-tasks/browser
 mise run changelog --lint
 mise-tasks/versions
 actionlint

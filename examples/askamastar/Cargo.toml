@@ -1,0 +1,22 @@
+[package]
+name = "askamastar-example"
+description = "A shared list on askamastar: typed addresses, and open pages that keep themselves up to date"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askamastar = "0.5"
+axum = { workspace = true, features = ["form", "query"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+sando = { workspace = true, features = ["listener", "assets"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

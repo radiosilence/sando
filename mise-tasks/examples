@@ -9,14 +9,14 @@
 #
 # Each example's tools come from its own mise.toml, which mise installs first.
 # The repository's mise.toml is not read, so nothing else is installed; the
-# Rust example has none, and builds with the cargo on PATH.
+# Rust examples have none, and build with the cargo on PATH.
 #
 #   mise-tasks/examples            every example
 #   mise-tasks/examples go hono    those named
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- datastar go flask hono
+[ $# -gt 0 ] || set -- datastar askamastar go flask hono
 cargo build --quiet --locked -p sando-cli
 sdo=$PWD/target/debug/sdo
 export MISE_CEILING_PATHS=$PWD/examples

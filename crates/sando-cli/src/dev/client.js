@@ -181,9 +181,14 @@ async function swapStylesheets(next) {
   }
 }
 
-// Datastar's markers: an element both versions mark is left as it is.
+// Datastar's marker, and askamastar's for an element it keeps, on which the
+// open page has Datastar's only while a patch is applied. An element both
+// versions mark is left as it is.
 function ignoresMorph(node) {
-  return node instanceof Element && node.hasAttribute("data-ignore-morph");
+  return (
+    node instanceof Element &&
+    (node.hasAttribute("data-ignore-morph") || node.hasAttribute("data-keep"))
+  );
 }
 
 // State a person has given the page, which a fresh render cannot know: what
@@ -301,6 +306,11 @@ function createOverlay() {
   backdrop.append(panel);
   root.append(bar, badge, backdrop);
 
+  // A patch of the whole page, as Datastar applies one, removes what the app
+  // did not render.
+  const attach = () => host.isConnected || document.documentElement.append(host);
+  new MutationObserver(attach).observe(document.documentElement, { childList: true });
+
   let dismissed = null;
   close.addEventListener("click", () => {
     backdrop.hidden = true;
@@ -310,7 +320,7 @@ function createOverlay() {
   return {
     host,
     show({ building, failure }) {
-      if (!host.isConnected) document.documentElement.append(host);
+      attach();
       bar.hidden = badge.hidden = !building;
       if (!failure) {
         backdrop.hidden = true;

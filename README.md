@@ -17,7 +17,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
-An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, and in Rust again with Datastar and gettext.
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and a live application on askamastar.
 
 `sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -46,7 +46,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 | A file or directory in `[dev].watch`: content the app reads from outside the site, such as documentation elsewhere in the repository | The app is restarted, as for a file beside `Sando.toml`. A file named there is watched alone, not the directory it is in. |
 | A file matching a step's `on` | The step's `dev` command runs; a `watch` command runs for the whole session and sees it itself. The file is the step's, so when cargo compiles nothing for it the app is left running. |
 
-While cargo builds, a bar sweeps across the top of each open page and a badge in its corner says so. Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A page a form's submission rendered is left as it is, since fetching its URL again would not render it. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
+While cargo builds, a bar sweeps across the top of each open page and a badge in its corner says so. Every change ends the same way in the browser. The proxy injects a script into each HTML document, and on a change the page fetches its own URL again and morphs the result into what is on screen with [idiomorph](https://github.com/bigskysoftware/idiomorph), as Next refreshes server components. Scroll position, what a person has typed, ticked, chosen and opened, values Datastar binds, and Datastar's signals survive; a field nobody touched, a hidden one above all, takes the new render's value. Datastar's `data-ignore-morph` and `data-preserve-attr` are honoured, and so is what [askamastar](https://askamastar.radiosilence.dev) keeps with `keep()`. A changed stylesheet loads beside the old one before the old is removed, so the page never flashes unstyled. A changed script reloads the page, since a running one cannot be swapped. A page a form's submission rendered is left as it is, since fetching its URL again would not render it. A document that is not HTML, such as a PDF opened in a tab, is shown in a frame that reloads.
 
 The script and its event stream are same-origin, under `/_sando/`, which the proxy keeps for itself, so a policy of `script-src 'self'` and `connect-src 'self'` admits them. One tab holds the event stream and passes it to the others, since a browser opens at most six HTTP/1.1 connections to a host and every stream holds one. The proxy asks the app for uncompressed responses so it can inject the script, passes `text/event-stream` responses and upgraded connections (WebSockets) through as they arrive, leaves a response to a Datastar request (`datastar-request`) as it is, and sends a request without a body again when the instance it reached was stopped by a swap. `sdo build` crawls the app directly, so nothing of this reaches `dist/`.
 
@@ -155,7 +155,7 @@ source = "content/cv.typ"
 sando = "0.5"
 
 [build-dependencies]
-sando = { version = "0.1", features = ["build"] }
+sando = { version = "0.5", features = ["build"] }
 ```
 
 The default feature is `listener`; `assets` adds `sando::Assets`.
@@ -199,12 +199,13 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 ## Other languages
 
-`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, each with a README covering its setup, and CI builds every one with `sdo build`:
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and a live application on askamastar. CI builds every one with `sdo build`:
 
 | Example | Stack | Under `sdo dev` |
 |---|---|---|
 | `minimal` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
 | `datastar` | Rust: axum, askama, askama-datastar and askama-gettext | as `minimal`, and a template edit is extracted into the catalogues, which the restarted app loads |
+| `askamastar` | Rust: axum and askamastar, a list whose open pages keep themselves up to date | as `minimal`, and each open page's stream goes on from the rebuilt app |
 | `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
 | `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
 | `hono` | TypeScript: Hono on Node, which runs the TypeScript as it is | a restart; the page is written in code, so nothing shows before it |
@@ -264,6 +265,7 @@ crates/sando/       the library: config (discovery, parsing, CLDR names), build 
 crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
 examples/minimal/   a site on sandō, which the end-to-end tests build, serve and crawl
 examples/datastar/  the site with Datastar patches and gettext catalogues
+examples/askamastar/ a live application on askamastar
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; mise run examples builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
@@ -272,7 +274,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`.
+mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `askamastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run browser` runs the askamastar example under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
 
 ## Releasing
 

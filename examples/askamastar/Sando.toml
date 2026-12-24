@@ -1,0 +1,14 @@
+[site]
+origin = "https://example.com"
+
+[app]
+package = "askamastar-example"
+bin = "askamastar-example"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+fixed = ["robots.txt"]
+
+[prerender]
+entries = ["/robots.txt"]
