@@ -2,10 +2,14 @@
 
 use askamastar::{Address as _, Back, Changes, Page, get, post, view};
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{Redirect, Result};
 
 use crate::items::Item;
 use crate::{App, ORIGIN};
+
+/// The most characters in a title.
+const LONGEST: usize = 100;
 
 /// The list, or only what is left of it.
 #[get("/")]
@@ -37,6 +41,7 @@ pub struct ListView {
     done: usize,
     total: usize,
     items: Vec<Item>,
+    longest: usize,
 }
 
 impl Page for List {
@@ -55,6 +60,7 @@ impl Page for List {
             done,
             total,
             items,
+            longest: LONGEST,
         })
     }
 
@@ -65,6 +71,9 @@ impl Page for List {
 
 pub async fn add(State(app): State<App>, back: Back, Add { title }: Add) -> Result<Redirect> {
     let title = title.trim();
+    if title.chars().count() > LONGEST {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "That is too long.").into());
+    }
     if !title.is_empty() {
         app.items.add(title).await?;
     }

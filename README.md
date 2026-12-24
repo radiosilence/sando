@@ -66,7 +66,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 
 ## Developing
 
-`sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. An app that cannot run beside itself, because it binds a second port, locks its data or signs in somewhere that allows it once, sets `[dev].overlap = false`: the old instance is stopped before the new one starts, and requests wait in between. A build that fails still leaves the old one serving, but an app that fails to start leaves none. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
+`sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. An app that cannot run beside itself, because it binds a second port, locks its data or signs in somewhere that allows it once, sets `[dev].overlap = false`: the old instance is stopped before the new one starts, its event streams and WebSockets are closed so that it need not wait for them, and requests wait in between. A build that fails still leaves the old one serving, but an app that fails to start leaves none. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
 
 | Change | What happens |
 |---|---|
@@ -114,7 +114,7 @@ As `pages`, which it does unless told otherwise, `sdo build` crawls the running 
 - **A page whose path names an HTML file**, such as `/privacy.html`, is written at that path, since a static host answers it with the file.
 - **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
 - **`[prerender].not_found`** is the exception: a path the app answers with its page for an address it does not have, and with 404. The page is written as `404.html`, which static hosts serve for whatever is not there, in that path's directory: `/{locale}/404` gives each locale its own.
-- **`[prerender].headers = true`** writes `_headers`, which has Cloudflare or Netlify answer with the headers the app did: a policy set by its middleware, and the year that `sando::Assets` allows a hashed name. Another host would serve the file as it is, so it is off unless asked for.
+- **`[prerender].headers = true`** writes `_headers`, which has Cloudflare or Netlify answer with the headers the app did: a policy set by its middleware, and the year that `sando::Assets` allows a hashed name. Another host would serve the file as it is, so it is off unless asked for. The build fails where Cloudflare would pass over part of it: more than 100 rules, or a line of more than 2,000 characters.
 - **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
 
 sandō cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
@@ -137,7 +137,7 @@ not_found_handling = "404-page"    # with [prerender].not_found
 
 **`binary`** is the app as one file, `dist/<name>`, with its published assets inside. It needs `SANDO_ADDR`, or a socket passed by `LISTEN_FDS`, and nothing beside it. cargo compiles it for whatever `CARGO_BUILD_TARGET` or `.cargo/config.toml` names, so one for a `FROM scratch` image takes `CARGO_BUILD_TARGET=x86_64-unknown-linux-musl`.
 
-**`worker`** is the app as a Cloudflare Worker, compiled by [worker-build](https://crates.io/crates/worker-build) into `build/` in the app's package, and its published assets in `dist/`, with a `_headers` that caches them as `sando::Assets` does. Cloudflare serves the assets, and passes the Worker the rest:
+**`worker`** is the app as a Cloudflare Worker, compiled by [worker-build](https://crates.io/crates/worker-build) into `build/` in the app's package, and its published assets in `dist/`, with a `_headers` that caches them as `sando::Assets` does. Cloudflare serves the assets, and passes the Worker the rest, so an asset has none of the headers that the app sets. A `_headers` listed in `[assets].fixed` is added to the one written, and can give them:
 
 ```toml
 # wrangler.toml
@@ -151,7 +151,7 @@ directory = "dist"
 
 A Worker has no socket to bind, so its library has a `fetch` handler over the router, beside the `main.rs` that `sdo dev` runs. `sando` compiles for it, without `listener()`. `sdo new --template askamastar --deploy workers` writes a site that has both.
 
-The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)). An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
+The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)), and the build fails if the program does not carry them. An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
 
 ## Sando.toml
 

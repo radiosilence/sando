@@ -6,19 +6,17 @@ use std::time::Duration;
 use askamastar::RouterExt as _;
 use axum::error_handling::HandleErrorLayer;
 use axum::http::StatusCode;
+use axum::middleware::map_response;
 use axum::{BoxError, Router};
 use futures_util::FutureExt as _;
 use sando::Assets;
 use tower::ServiceBuilder;
 use tower::limit::GlobalConcurrencyLimitLayer;
 use tower_http::catch_panic::CatchPanicLayer;
-use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 
-use askamastar_example::{App, EMBEDDED, items::Items, router};
+use askamastar_example::{App, EMBEDDED, items::Items, router, secure};
 
-/// A form here holds a line of text.
-const BODY_LIMIT: usize = 64 * 1024;
 /// How long an answer may take to begin. The stream of an open page has begun.
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How many answers may be begun at once, past which a request is refused.
@@ -45,7 +43,6 @@ async fn main() -> anyhow::Result<()> {
 fn perimeter(router: Router) -> Router {
     router
         .layer(CatchPanicLayer::new())
-        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::SERVICE_UNAVAILABLE,
             TIMEOUT,
@@ -58,6 +55,8 @@ fn perimeter(router: Router) -> Router {
                 .load_shed()
                 .layer(GlobalConcurrencyLimitLayer::new(IN_FLIGHT)),
         )
+        // What is refused here has not been through the site's own.
+        .layer(map_response(secure))
 }
 
 /// SIGINT or SIGTERM: nothing installs a default handler for PID 1 in a

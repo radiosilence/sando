@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context as _, bail, ensure};
-use askama_gettext::{Syntax, extract, merge};
+use askama_gettext::{Forms, Syntax, extract, merge};
 use clap::{ValueEnum, ValueHint};
 use sando::config;
 use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
@@ -207,10 +207,20 @@ fn interrupted(error: &anyhow::Error) -> bool {
         .is_some_and(|error| error.kind() == io::ErrorKind::Interrupted)
 }
 
+/// The directory an answer names, with the `~` that a shell would have expanded
+/// in an argument.
+fn typed(answer: &str) -> PathBuf {
+    let answer = Path::new(answer.trim());
+    match (answer.strip_prefix("~"), std::env::home_dir()) {
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => answer.to_owned(),
+    }
+}
+
 /// `dir` as a shell reads it.
 fn quoted(dir: &Path) -> String {
     let dir = dir.to_string_lossy();
-    let plain = |c: char| c.is_alphanumeric() || "/._-~+".contains(c);
+    let plain = |c: char| c.is_alphanumeric() || "/._-+".contains(c);
     if dir.chars().all(plain) {
         dir.into_owned()
     } else {
@@ -228,19 +238,19 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
             let dir: String = cliclack::input("Where should the site go?")
                 .placeholder("./site")
                 .validate(move |dir: &String| {
-                    let dir = Path::new(dir.trim());
-                    vacant(dir)
+                    let dir = typed(dir);
+                    vacant(&dir)
                         .and_then(|()| {
                             if named {
                                 Ok(())
                             } else {
-                                named_by(dir).map(drop)
+                                named_by(&dir).map(drop)
                             }
                         })
                         .map_err(|error| format!("{error:#}"))
                 })
                 .interact()?;
-            PathBuf::from(dir.trim())
+            typed(&dir)
         }
         None => bail!("say where the site should go: sdo new DIR"),
     };
@@ -357,7 +367,14 @@ fn languages(locales: &[String]) -> Result<(), String> {
     config::check_locales(locales).map_err(|message| match message.split_once(": ") {
         Some((_, reason)) => reason.to_owned(),
         None => message,
-    })
+    })?;
+    // A catalogue says how its language counts, which is not known for all.
+    for code in locales {
+        Forms::new(code)
+            .and_then(|forms| forms.expression(code).map(drop))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// Whether a site can be written into `dir`: nothing is there yet, or a
@@ -385,14 +402,16 @@ fn named_by(dir: &Path) -> anyhow::Result<String> {
     Ok(name.to_owned())
 }
 
-/// Cargo's rule for a package's name.
+/// Cargo's rule for a package's name, less the capitals that an image, a Worker
+/// and a library cannot have in theirs.
 fn spelled(name: &str) -> anyhow::Result<()> {
     ensure!(
-        name.starts_with(|c: char| c.is_ascii_alphabetic())
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
             && name
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-        "a package's name is letters, digits, - and _, and starts with a letter"
+                .all(|c| { c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_' }),
+        "a site's name is lower-case letters, digits, - and _, from a letter to a letter or digit"
     );
     Ok(())
 }
@@ -522,12 +541,19 @@ impl Site {
             "mise.toml" => text = text.replace("SANDO_VERSION", env!("CARGO_PKG_VERSION")),
             _ => {}
         }
-        let example = self.template.example();
-        let library = |name: &str| name.replace('-', "_");
-        Ok(text
-            .replace(example, &self.name)
-            .replace(&library(example), &library(&self.name)))
+        Ok(renamed(&text, self.template.example(), &self.name))
     }
+}
+
+/// `text` with one package's name for another's, and its library's.
+fn renamed(text: &str, from: &str, to: &str) -> String {
+    let library = |name: &str| name.replace('-', "_");
+    let (from_library, to_library) = (library(from), library(to));
+    // Each apart, or the second would find itself in what the first put there.
+    let pieces = text
+        .split(from)
+        .map(|text| text.replace(&from_library, &to_library));
+    pieces.collect::<Vec<_>>().join(to)
 }
 
 /// `text` with only the marked parts whose names were chosen, and no marks.
@@ -860,16 +886,51 @@ all = { level = "deny", priority = -1 }
 
     #[test]
     fn a_name_the_site_could_not_have_is_refused() {
-        for name in ["", "2go", "my.site", "my site", "static", "test", "askama"] {
+        for name in [
+            "", "2go", "my.site", "my site", "Shop", "shop-", "static", "test", "askama",
+        ] {
             assert!(package(name, Template::Static).is_err(), "{name:?}");
         }
         // What only one deployment depends on.
         assert!(package("worker", Template::Askamastar).is_err());
         // The extractor is a binary of the static site's.
         assert!(package("messages", Template::Static).is_err());
-        for name in ["site", "corner-shop", "Shop_2"] {
+        for name in ["site", "corner-shop", "shop_2"] {
             package(name, Template::Static).expect(name);
         }
+    }
+
+    #[test]
+    fn a_name_that_holds_the_examples_is_written_once() {
+        let text = "name = \"static-example\"\nuse static_example::router;\n";
+        assert_eq!(
+            renamed(text, "static-example", "my_static_example"),
+            "name = \"my_static_example\"\nuse my_static_example::router;\n"
+        );
+        assert_eq!(
+            renamed(text, "static-example", "my-static-example"),
+            "name = \"my-static-example\"\nuse my_static_example::router;\n"
+        );
+    }
+
+    #[test]
+    fn a_typed_directory_can_be_in_the_home_directory() {
+        let home = std::env::home_dir().expect("a home directory");
+        assert_eq!(typed(" ~/code/shop "), home.join("code/shop"));
+        assert_eq!(typed("./~shop"), Path::new("./~shop"));
+    }
+
+    #[test]
+    fn a_language_that_no_catalogue_can_count_in_is_refused() {
+        let codes = |codes: &[&str]| {
+            codes
+                .iter()
+                .map(|code| (*code).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(languages(&codes(&["en-GB", "ar-EG"])).is_ok());
+        let refused = languages(&codes(&["en-GB", "is-IS"])).expect_err("no plural rule");
+        assert!(refused.contains("is-IS"), "{refused}");
     }
 
     #[test]

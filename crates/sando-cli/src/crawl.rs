@@ -190,7 +190,12 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
                 key.clone()
             };
             let sent = response.headers().iter();
-            let sent = sent.filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)));
+            let sent: Vec<_> = sent
+                .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+                .collect();
+            if let Some(bare) = without_html(&address) {
+                headers.record(&bare, sent.iter().copied());
+            }
             headers.record(&address, sent);
             key
         };
@@ -469,6 +474,14 @@ fn key(path: &str) -> String {
     }
 }
 
+/// Where Cloudflare serves the file at `path`, if it takes `.html` off.
+fn without_html(path: &str) -> Option<String> {
+    match path.strip_suffix("/index.html") {
+        Some(directory) => Some(format!("{directory}/")),
+        None => path.strip_suffix(".html").map(str::to_owned),
+    }
+}
+
 /// Whether a path names an HTML file, as `/privacy.html` does.
 fn names_html(path: &str) -> bool {
     Path::new(path)
@@ -503,6 +516,18 @@ fn file_for(dist: &Path, key: &str, kind: Kind) -> anyhow::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_names_its_file_has_the_address_it_is_served_at() {
+        for (path, served) in [
+            ("/privacy.html", Some("/privacy")),
+            ("/legal/index.html", Some("/legal/")),
+            ("/index.html", Some("/")),
+            ("/about/", None),
+        ] {
+            assert_eq!(without_html(path).as_deref(), served, "{path}");
+        }
+    }
 
     #[test]
     fn html_links_are_read_from_url_attributes_quoted_or_not() {

@@ -7,6 +7,10 @@
 //! two rules set. So a header is written for the largest directories of which
 //! every path has it with one value, and for the rest path by path: no path
 //! is then given a header twice, or one it did not have.
+//!
+//! A directory's rule also holds where there is no file, and a 404 that may be
+//! kept for a year stays after the file is there. So how long to keep a file is
+//! written for each by itself, unless that is more rules than are read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -17,6 +21,9 @@ use anyhow::bail;
 pub const FILE: &str = "_headers";
 
 const MOST: usize = 100;
+
+/// Cloudflare passes over a longer line, with no more than a warning.
+const LONGEST: usize = 2000;
 
 /// What a host works out for itself from the file it serves, or what
 /// belongs to one response rather than to its path.
@@ -61,14 +68,9 @@ impl Headers {
 
     /// The file.
     pub fn render(&self) -> anyhow::Result<String> {
-        let mut rules: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for ((name, value), with) in &self.with {
-            for rule in self.covering(with) {
-                rules
-                    .entry(rule)
-                    .or_default()
-                    .push(format!("{name}: {value}"));
-            }
+        let mut rules = self.rules(|header| header == "cache-control")?;
+        if rules.len() > MOST {
+            rules = self.rules(|_| false)?;
         }
         if rules.len() > MOST {
             bail!(
@@ -84,6 +86,30 @@ impl Headers {
             }
         }
         Ok(out)
+    }
+
+    /// The headers of each rule, with a rule for every path that has a header
+    /// which is `apart`.
+    fn rules(&self, apart: fn(&str) -> bool) -> anyhow::Result<BTreeMap<String, Vec<String>>> {
+        let mut rules: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for ((name, value), with) in &self.with {
+            let covering = if apart(name) {
+                with.clone()
+            } else {
+                self.covering(with)
+            };
+            let line = format!("{name}: {value}");
+            for rule in covering {
+                if line.len() > LONGEST {
+                    bail!(
+                        "{rule} answers with a {name} of {} characters, and Cloudflare reads lines of up to {LONGEST} in {FILE}",
+                        value.len()
+                    );
+                }
+                rules.entry(rule).or_default().push(line.clone());
+            }
+        }
+        Ok(rules)
     }
 
     /// The fewest rules that match every path in `with` and none of the
@@ -130,13 +156,38 @@ mod tests {
             "\
 /*
   x-content-type-options: nosniff
-/fonts/*
+/fonts/a.1a2b3c4d.woff2
+  cache-control: immutable
+/fonts/b.1a2b3c4d.woff2
   cache-control: immutable
 /robots.txt
   cache-control: an hour
 /style.1a2b3c4d.css
   cache-control: immutable
 "
+        );
+    }
+
+    #[test]
+    fn a_directory_shares_a_rule_when_its_files_have_too_many() {
+        let mut headers = Headers::default();
+        headers.record("/", []);
+        for i in 0..=MOST {
+            headers.record(&format!("/fonts/{i}.woff2"), [("cache-control", "a year")]);
+        }
+        let rules = headers.render().expect("one rule");
+        assert_eq!(rules, "/fonts/*\n  cache-control: a year\n");
+    }
+
+    #[test]
+    fn a_header_too_long_for_the_host_is_an_error() {
+        let mut headers = Headers::default();
+        let policy = "x".repeat(LONGEST);
+        headers.record("/", [("content-security-policy", policy.as_str())]);
+        let error = headers.render().expect_err("a line of 2025");
+        assert!(
+            error.to_string().contains("content-security-policy"),
+            "{error}"
         );
     }
 
