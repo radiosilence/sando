@@ -23,6 +23,11 @@ const DONE: &str = "askamastar-example:done";
 /// The last id given.
 const LAST: &str = "askamastar-example:last";
 
+/// Marks an item as done if it is still on the list, which somebody else may
+/// have taken it off.
+const TICK: &str = "if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 \
+                    then redis.call('SADD', KEYS[2], ARGV[1]) end";
+
 #[derive(Clone)]
 pub struct Item {
     pub id: u32,
@@ -88,7 +93,13 @@ impl Items {
     pub async fn tick(&self, id: u32, done: bool) -> Result<(), Error> {
         let mut redis = self.redis.clone();
         let () = if done {
-            redis.sadd(DONE, id).await?
+            redis::cmd("EVAL")
+                .arg(TICK)
+                .arg(2)
+                .arg(&[TITLES, DONE])
+                .arg(id)
+                .query_async(&mut redis)
+                .await?
         } else {
             redis.srem(DONE, id).await?
         };

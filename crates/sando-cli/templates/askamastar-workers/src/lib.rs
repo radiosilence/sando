@@ -13,6 +13,7 @@ mod worker;
 
 use askamastar::RouterExt as _;
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
@@ -28,6 +29,9 @@ pub struct App {
     pub items: Items,
 }
 
+/// A form here holds a line of text.
+const BODY_LIMIT: usize = 64 * 1024;
+
 pub fn router(app: App) -> Router {
     Router::new()
         .page::<list::List>()
@@ -37,11 +41,13 @@ pub fn router(app: App) -> Router {
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(map_response(secure))
         .with_state(app)
 }
 
-/// What every response carries. Datastar compiles its expressions, which takes
+/// What every response of the site carries. Cloudflare serves the assets without
+/// asking it, and adds only what `dist/_headers` says. Datastar compiles its expressions, which takes
 /// `'unsafe-eval'`, and `Back` reads the `Referer`, which stays within the site.
 const HEADERS: [(HeaderName, &str); 4] = [
     (
@@ -55,7 +61,8 @@ const HEADERS: [(HeaderName, &str); 4] = [
     (header::X_FRAME_OPTIONS, "DENY"),
 ];
 
-async fn secure(mut response: Response) -> Response {
+/// Gives a response what every one carries.
+pub async fn secure(mut response: Response) -> Response {
     for (name, value) in HEADERS {
         response
             .headers_mut()

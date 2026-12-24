@@ -22,7 +22,7 @@ futures-util = { workspace = true, features = ["std"] }
 sando = { workspace = true, features = ["listener"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 tower = { workspace = true, features = ["limit", "load-shed"] }
-tower-http = { workspace = true, features = ["catch-panic", "limit", "timeout"] }
+tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 tower-service.workspace = true

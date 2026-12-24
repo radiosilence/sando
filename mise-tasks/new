@@ -85,6 +85,12 @@ check_list() {
   curl -fs --max-time 5 -o /dev/null -d title=Biscuits "$second/items"
   wait "$stream" || true
   grep -q Biscuits "$work/stream" || fail "an open page was not told of a change" || return 1
+  # Items are numbered from 1, so the next one's number is not on the list yet.
+  local next
+  next=$(($(page "$first" | grep -o 'of [0-9]* ticked' | tr -dc 0-9) + 1))
+  curl -fs --max-time 5 -o /dev/null -d done=true "$first/items/$next/tick" || fail "nothing can be ticked" || return 1
+  curl -fs --max-time 5 -o /dev/null -d title=Milk "$first/items"
+  page "$first" | grep -q "0 of $next ticked" || fail "an item was ticked before it was added" || return 1
   local css
   css=$(grep -o '/style\.[0-9a-f]\{8\}\.css' <<< "$page" | head -1) || fail "no hashed stylesheet" || return 1
   curl -fs --max-time 5 -D- -o /dev/null "$first$css" | grep -qi immutable || fail "the stylesheet is not cached"
