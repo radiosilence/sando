@@ -388,6 +388,22 @@ impl Project {
     }
 }
 
+/// Whether `[i18n].locales` could list these, the first of them its source.
+pub fn check_locales(locales: &[String]) -> Result<(), String> {
+    let i18n = I18n {
+        source: locales.first().cloned().unwrap_or_default(),
+        prefix: Prefix::default(),
+        catalogues: None,
+        fuzzy: Fuzzy::default(),
+        locales: locales.to_vec(),
+        overrides: BTreeMap::new(),
+    };
+    match i18n::resolve(&i18n, Path::new(""), Path::new(FILE)) {
+        Err(Error::Invalid { message, .. }) => Err(message),
+        result => result.map(drop).map_err(|error| error.to_string()),
+    }
+}
+
 /// The configuration in `start` or the nearest directory above it.
 ///
 /// Names are compared exactly from a directory listing, since on a

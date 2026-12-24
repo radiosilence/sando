@@ -3,7 +3,7 @@
 //
 // Both change an open page in place: askamastar through Datastar, with what
 // the app has changed, and sdo dev's client, with what the source has. This
-// runs a copy of examples/askamastar under sdo dev, opens it in headless
+// runs what sdo new makes of examples/askamastar under sdo dev, opens it in headless
 // Chrome and edits it. `$CHROME` names the browser when it is not where one is
 // usually installed. Needs Node 22 or later, for its WebSocket.
 
@@ -43,27 +43,17 @@ const freePort = () =>
     });
   });
 
-/** The example as a package of its own, on this checkout's sando. */
-function copyExample() {
-  fs.cpSync(path.join(root, "examples/askamastar"), site, {
-    recursive: true,
-    filter: (from) => !["target", "dist"].includes(path.basename(from)),
-  });
+/** The site as `sdo new` writes it, on this checkout's sando. */
+function makeSite() {
+  const args = ["new", site, "--template", "askamastar", "--name", "list", "--no-git"];
+  execFileSync(path.join(target, "debug/sdo"), args, { stdio: "inherit" });
   fs.copyFileSync(path.join(root, "Cargo.lock"), path.join(site, "Cargo.lock"));
-  const workspace = fs.readFileSync(path.join(root, "Cargo.toml"), "utf8");
-  const manifest = path.join(site, "Cargo.toml");
-  const example = fs.readFileSync(manifest, "utf8");
-  // cargo warns of one that nothing uses.
-  const uses = (line) => new RegExp(`^${line.split(" ")[0]}[. ]`, "m").test(example);
-  const dependencies = workspace
-    .match(/^\[workspace\.dependencies\][^]*?(?=^\[)/m)[0]
-    .split("\n")
-    .filter((line) => !/^[a-z]/.test(line) || uses(line))
-    .join("\n")
-    .replace("crates/sando", path.join(root, "crates/sando"));
-  const settings = workspace.match(/^\[workspace\.package\][^]*?(?=^\[)/m)[0];
-  const lints = workspace.match(/^\[workspace\.lints\.rust\][^]*?(?=^\[profile)/m)[0];
-  fs.appendFileSync(manifest, `\n[workspace]\n\n${settings}${dependencies}${lints}`);
+  fs.mkdirSync(path.join(site, ".cargo"));
+  const sando = JSON.stringify(path.join(root, "crates/sando"));
+  fs.writeFileSync(
+    path.join(site, ".cargo/config.toml"),
+    `[patch.crates-io]\nsando = { path = ${sando} }\n`,
+  );
 }
 
 function edit(file, from, to) {
@@ -127,7 +117,7 @@ async function check() {
     cwd: root,
     stdio: "inherit",
   });
-  copyExample();
+  makeSite();
   edit("templates/list.html", "</body>", '<div{{ askamastar::keep("kept") }}>drawn</div></body>');
 
   const [port, debugging] = [await freePort(), await freePort()];
@@ -190,14 +180,14 @@ async function check() {
   await shows("a tick in the rebuilt app", says("1 of"));
   await untouched("a live update from the rebuilt app");
 
-  edit("src/main.rs", "app.items.remove(id);", "app.items.remove(id;");
+  edit("src/list.rs", "app.items.remove(id)", "app.items.remove(id");
   await shows("the build's error", failure, 180_000);
   await follow(1);
   await shows("the page a link leads to", `location.search === "?left=true" && ${says("1 of")}`);
   if (!(await run(failure))) throw new Error("following a link removed the build's error");
   await untouched("following a link while the build fails");
 
-  edit("src/main.rs", "app.items.remove(id;", "app.items.remove(id);");
+  edit("src/list.rs", "app.items.remove(id", "app.items.remove(id)");
   await shows("the error gone", `!${failure} && ${says("0 of")}`, 180_000);
   await untouched("the build's repair");
 }

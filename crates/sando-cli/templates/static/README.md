@@ -1,0 +1,41 @@
+# static-example
+
+A static site, drawn from [askama](https://askama.rs) templates and written out by [sandō](https://github.com/radiosilence/sando).
+
+```sh
+mise install     # Rust, sdo, Tailwind and the template formatter
+mise run dev     # http://127.0.0.1:3000, with every change shown in the open pages
+mise run check   # formatting, lints, templates and tests
+mise run build   # the site, in dist/
+```
+
+| | |
+|---|---|
+| `src/lib.rs` | The pages, listed in `PAGES`, and the headers every response carries |
+| `templates/` | What they are drawn with, in the first language of `Sando.toml` |
+| `styles/app.css` | The stylesheet, for Tailwind |
+| `assets/` | Files published under a hashed name, which `page.asset("mark.svg")` gives |
+| `locales/` | The translations, as gettext catalogues |
+| `Sando.toml` | The site's address, languages and build steps. Set `origin` to where it is served |
+
+## Languages
+
+Text goes in a template as `{{ __("Hello") }}`, and `mise run dev` writes it into every catalogue as it is saved. `mise run messages` does so by hand. What a language has not translated is shown as the template has it.
+
+To add a language, list it in `Sando.toml`, make an empty `locales/<code>/messages.po`, and run `mise run messages`.
+
+## Deploying
+
+<!-- sdo-new: files -->
+`dist/` is the whole site, for any host of static files. `404.html` is the page for an address that is not there. `_headers` has Cloudflare and Netlify answer with the headers in `src/lib.rs`; another host needs them set in its own way.
+<!-- sdo-new: end -->
+<!-- sdo-new: container -->
+`mise run image` builds the site and an image of it on [nano-web](https://github.com/radiosilence/nano-web), which serves it on port 3000:
+
+```sh
+docker run --rm -p 3000:3000 static-example
+```
+<!-- sdo-new: end -->
+<!-- sdo-new: workers -->
+`mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. Cloudflare serves `404.html` for an address that is not there, and answers with the headers in `src/lib.rs`, which `sdo build` writes into `_headers`.
+<!-- sdo-new: end -->

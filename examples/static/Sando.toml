@@ -1,0 +1,43 @@
+[site]
+# Where the site is served, for the addresses that leave it.
+origin = "https://example.com"
+
+[app]
+package = "static-example"
+bin = "static-example"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+# Asked for by name, so published without a hash.
+fixed = ["robots.txt"]
+
+[i18n]
+# The language the templates are written in, served at /; the others under
+# their code.
+source = "en-GB"
+prefix = "except-source"
+catalogues = "locales/{locale}/messages.po"
+locales = ["en-GB", "de-DE", "ar-EG"]
+
+[prerender]
+# The crawl follows every link from /, so this lists what no link leads to.
+entries = ["/robots.txt"]
+not_found = "/{locale}/404"
+# sdo-new: files workers
+# The headers the app answers with, for a host that reads _headers.
+headers = true
+# sdo-new: end
+
+[[steps]]
+name = "tailwind"
+build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify"
+on = ["styles/**"]
+watch = "tailwindcss --input styles/app.css --output {assets}/style.css --watch"
+
+# Writes the templates' messages into the catalogues. Under sdo dev alone, since
+# a build that ran it would be rewriting its own input.
+[[steps]]
+name = "messages"
+dev = "cargo run --quiet --package static-example --bin messages"
+on = ["templates/**"]

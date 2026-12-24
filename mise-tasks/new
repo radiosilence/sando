@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#MISE description="Make a site with sdo new for each template and deployment, and build and check it as its owner would"
+#USAGE arg "[sites]" var=#true
+# Each site is made outside the repository and run by its own mise.toml: its
+# checks, its build, and what the build wrote. It differs from what a person
+# gets in two ways, both because the release it names may be this one, not out
+# yet: `sando` is this checkout's, through a [patch] in the directory above it,
+# and so is `sdo`, through its mise.toml.
+#
+#   mise-tasks/new                    every template and deployment
+#   mise-tasks/new static-workers     those named
+#
+# Each template has a target directory of its own, so that one of each can run
+# at once.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+root=$PWD
+[ $# -gt 0 ] || set -- askamastar-binary static-files static-container static-workers
+cargo build --quiet --locked -p sando-cli
+sdo=$root/target/debug/sdo
+export WRANGLER_SEND_METRICS=false
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/.cargo"
+printf '[patch.crates-io]\nsando = { path = "%s/crates/sando" }\n' "$root" > "$work/.cargo/config.toml"
+export MISE_TRUSTED_CONFIG_PATHS=$work MISE_CEILING_PATHS=$work
+
+fail() {
+  echo "$1"
+  return 1
+}
+
+# The server alone, in a directory with nothing in it, answers with its page.
+check_binary() {
+  local name=$1 port=20347 page= empty server
+  empty=$(mktemp -d "$work/empty.XXXXXX")
+  (cd "$empty" && SANDO_ADDR=127.0.0.1:$port exec "$work/$name/dist/$name") &
+  server=$!
+  for _ in $(seq 50); do
+    page=$(curl -fs "http://127.0.0.1:$port/") && break
+    sleep 0.1
+  done
+  kill "$server"
+  wait "$server" || true
+  grep -q '/style\.[0-9a-f]\{8\}\.css' <<< "$page" || fail "the binary's page links no hashed stylesheet"
+}
+
+# Every page, in dist/.
+check_pages() {
+  local file
+  for file in index.html about/index.html 404.html robots.txt; do
+    [ -f "dist/$file" ] || fail "$file was not written" || return 1
+  done
+  grep -q '/style\.[0-9a-f]\{8\}\.css' dist/index.html || fail "index.html links no hashed stylesheet"
+}
+
+check() {
+  case $1 in
+    askamastar-binary) check_binary "$1" ;;
+    static-files) check_pages && grep -q -i content-security-policy dist/_headers ;;
+    static-container)
+      check_pages || return 1
+      [ ! -f dist/_headers ] || fail "_headers would be served as a page" || return 1
+      if docker info > /dev/null 2>&1; then
+        mise run image > /dev/null 2>&1 || fail "the image did not build"
+      else
+        echo "docker is not running, so the image was not built" >&2
+      fi
+      ;;
+    static-workers)
+      check_pages && grep -q -i content-security-policy dist/_headers || return 1
+      mise exec -- wrangler deploy --dry-run > /dev/null || fail "wrangler refuses wrangler.toml"
+      ;;
+  esac
+}
+
+failed=
+for site in "$@"; do
+  echo "== $site" >&2
+  "$sdo" new "$work/$site" --template "${site%-*}" --deploy "${site##*-}" --no-git
+  cd "$work/$site"
+  cp "$root/Cargo.lock" .
+  sed -i.bak '/radiosilence\/sando"/d' mise.toml && rm mise.toml.bak
+  printf '\n[env]\n_.path = "%s/target/debug"\n' "$root" >> mise.toml
+  export CARGO_TARGET_DIR=$root/target/new/${site%-*}
+  if ! { mise install --quiet && mise run check && mise run build; }; then
+    failed="$failed $site"
+  elif ! problem=$(check "$site"); then
+    echo "$site: $problem" >&2
+    failed="$failed $site"
+  fi
+  cd "$root"
+done
+if [ -n "$failed" ]; then
+  echo "failed:$failed" >&2
+  exit 1
+fi

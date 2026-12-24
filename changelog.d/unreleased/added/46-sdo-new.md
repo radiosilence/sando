@@ -1,0 +1,1 @@
+- **`sdo new`.** Writes a site to start from, an application on askamastar or a static site with Tailwind and gettext, set up to be deployed as one binary, as files, in a container or on Cloudflare Workers.

@@ -1,0 +1,774 @@
+//! `sdo new`: writes a site to start from.
+//!
+//! What it writes is this repository's own examples, which CI builds, so a
+//! template cannot fall behind without a check failing. `templates/` holds
+//! links to them, and beside them what a site has and an example does not. A
+//! site is layers of whole files, each over the last: what every site has, its
+//! template, its deployment. Within a file, the lines between `sdo-new: <names>`
+//! and `sdo-new: end` are kept when one of the names was chosen.
+//!
+//! On a terminal it asks for what the flags leave out. Anywhere else it names
+//! the flag that is missing.
+
+use std::collections::BTreeMap;
+use std::io::{self, IsTerminal as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+use anyhow::{Context as _, bail, ensure};
+use askama_gettext::{Syntax, extract, merge};
+use clap::{ValueEnum, ValueHint};
+use sando::config;
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Value};
+
+use crate::status;
+
+/// Every file under `templates/`, by its path there.
+static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
+/// The workspace the examples are in, which their manifests defer to.
+const WORKSPACE: &str = "workspace.toml";
+
+#[derive(Debug, clap::Args)]
+pub struct Options {
+    /// Where to write the site: a new directory, or an empty one.
+    #[arg(value_name = "DIR", value_hint = ValueHint::DirPath)]
+    path: Option<PathBuf>,
+    /// What to start from.
+    #[arg(long)]
+    template: Option<Template>,
+    /// How the site will be deployed.
+    #[arg(long)]
+    deploy: Option<Deploy>,
+    /// The cargo package's name (default: the directory's).
+    #[arg(long)]
+    name: Option<String>,
+    /// A static site's languages, the one its templates are written in first
+    /// (default: en-GB).
+    #[arg(long, value_name = "CODES", value_delimiter = ',')]
+    locales: Option<Vec<String>>,
+    /// Do not make the directory a git repository.
+    #[arg(long)]
+    no_git: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Template {
+    /// An application on askamastar, whose open pages keep themselves up to date.
+    Askamastar,
+    /// A site written out as files, in one language or several, with Tailwind.
+    Static,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Deploy {
+    /// The server as one file, with its assets inside (askamastar).
+    Binary,
+    /// dist/, for any host of static files (static).
+    Files,
+    /// An image that serves dist/ with nano-web (static).
+    Container,
+    /// Cloudflare Workers (static).
+    Workers,
+}
+
+impl Template {
+    /// The name on the command line, which is its directory in `templates/`.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Askamastar => "askamastar",
+            Self::Static => "static",
+        }
+    }
+
+    /// The example it is, by its package's name.
+    fn example(self) -> &'static str {
+        match self {
+            Self::Askamastar => "askamastar-example",
+            Self::Static => "static-example",
+        }
+    }
+
+    /// How it can be deployed.
+    fn deployments(self) -> &'static [Deploy] {
+        match self {
+            Self::Askamastar => &[Deploy::Binary],
+            Self::Static => &[Deploy::Files, Deploy::Container, Deploy::Workers],
+        }
+    }
+}
+
+impl Deploy {
+    /// The name on the command line, which is its directory in `templates/`
+    /// when it adds files.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Binary => "binary",
+            Self::Files => "files",
+            Self::Container => "container",
+            Self::Workers => "workers",
+        }
+    }
+
+    fn describe(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Binary => ("One binary", "the server, with its assets inside"),
+            Self::Files => ("Files", "dist/, for any static host"),
+            Self::Container => ("A container", "dist/, served by nano-web"),
+            Self::Workers => ("Cloudflare Workers", "dist/, as static assets"),
+        }
+    }
+}
+
+/// What was chosen.
+#[derive(Debug)]
+struct Site {
+    name: String,
+    template: Template,
+    deploy: Deploy,
+    /// Empty for a template that has no languages.
+    locales: Vec<String>,
+}
+
+pub fn run(options: Options) -> anyhow::Result<ExitCode> {
+    let missing = options.path.is_none()
+        || options.template.is_none()
+        || options.deploy.is_none()
+            && options
+                .template
+                .is_some_and(|template| template.deployments().len() > 1);
+    let asking = missing && io::stdin().is_terminal() && io::stderr().is_terminal();
+    let no_git = options.no_git;
+
+    if asking {
+        cliclack::intro("sdo new")?;
+    }
+    let (dir, site) = match choose(options, asking) {
+        // A question left with Escape or Ctrl-C, which cliclack has said.
+        Err(error) if asking && interrupted(&error) => return Ok(ExitCode::FAILURE),
+        chosen => chosen?,
+    };
+
+    write(&site, &dir).with_context(|| format!("writing {}", dir.display()))?;
+    if !no_git {
+        init(&dir);
+    }
+
+    let mut next = vec!["mise install".to_owned(), "mise run dev".to_owned()];
+    if dir != Path::new(".") {
+        next.insert(0, format!("cd {}", quoted(&dir)));
+    }
+    if asking {
+        cliclack::note("Next", next.join("\n"))?;
+        cliclack::outro(format!(
+            "{} is written. Its README.md says what is where.",
+            site.name
+        ))?;
+    } else {
+        status::say(
+            "Created",
+            format_args!(
+                "{} ({}, {})",
+                site.name,
+                site.template.name(),
+                site.deploy.name()
+            ),
+        );
+        status::say("Next", next.join(" && "));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn interrupted(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|error| error.kind() == io::ErrorKind::Interrupted)
+}
+
+/// `dir` as a shell reads it.
+fn quoted(dir: &Path) -> String {
+    let dir = dir.to_string_lossy();
+    let plain = |c: char| c.is_alphanumeric() || "/._-~+".contains(c);
+    if dir.chars().all(plain) {
+        dir.into_owned()
+    } else {
+        format!("'{}'", dir.replace('\'', r"'\''"))
+    }
+}
+
+/// The site the flags describe, asking for what they leave out.
+fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
+    let given = options.name;
+    let dir = match options.path {
+        Some(dir) => dir,
+        None if asking => {
+            let named = given.is_some();
+            let dir: String = cliclack::input("Where should the site go?")
+                .placeholder("./site")
+                .validate(move |dir: &String| {
+                    let dir = Path::new(dir.trim());
+                    vacant(dir)
+                        .and_then(|()| {
+                            if named {
+                                Ok(())
+                            } else {
+                                named_by(dir).map(drop)
+                            }
+                        })
+                        .map_err(|error| format!("{error:#}"))
+                })
+                .interact()?;
+            PathBuf::from(dir.trim())
+        }
+        None => bail!("say where the site should go: sdo new DIR"),
+    };
+    vacant(&dir)?;
+    let name = match given {
+        Some(name) => name,
+        None => named_by(&dir)?,
+    };
+
+    let template = match options.template {
+        Some(template) => template,
+        None if asking => cliclack::select("What are you making?")
+            .item(
+                Template::Askamastar,
+                "An application",
+                "on askamastar: a server whose open pages keep themselves up to date",
+            )
+            .item(
+                Template::Static,
+                "A static site",
+                "askama templates written out as files, with Tailwind",
+            )
+            .interact()?,
+        None => bail!("--template is needed: askamastar or static"),
+    };
+    package(&name, template)?;
+
+    let deployments = template.deployments();
+    let deploy = match options.deploy {
+        Some(deploy) if deployments.contains(&deploy) => deploy,
+        Some(deploy) => bail!(
+            "--deploy {} is not for --template {}, which takes {}",
+            deploy.name(),
+            template.name(),
+            names(deployments)
+        ),
+        None if deployments.len() == 1 => deployments[0],
+        None if asking => {
+            let mut question = cliclack::select("How will it be deployed?");
+            for deploy in deployments {
+                let (label, hint) = deploy.describe();
+                question = question.item(*deploy, label, hint);
+            }
+            question.interact()?
+        }
+        None => bail!("--deploy is needed: {}", names(deployments)),
+    };
+
+    let locales = match (template, options.locales) {
+        (Template::Askamastar, None) => Vec::new(),
+        (Template::Askamastar, Some(_)) => bail!("--locales is for --template static"),
+        (Template::Static, Some(locales)) => locales,
+        (Template::Static, None) if asking => {
+            let locales: String =
+                cliclack::input("Which languages? The one the templates are in comes first.")
+                    .default_input("en-GB")
+                    .validate(|locales: &String| languages(&split(locales)))
+                    .interact()?;
+            split(&locales)
+        }
+        (Template::Static, None) => vec!["en-GB".to_owned()],
+    };
+    if template == Template::Static {
+        languages(&locales).map_err(|message| anyhow::anyhow!("--locales: {message}"))?;
+    }
+
+    let site = Site {
+        name,
+        template,
+        deploy,
+        locales,
+    };
+    Ok((dir, site))
+}
+
+fn names(deployments: &[Deploy]) -> String {
+    let names: Vec<_> = deployments.iter().map(|deploy| deploy.name()).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+fn split(locales: &str) -> Vec<String> {
+    locales
+        .split([',', ' '])
+        .filter(|code| !code.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether a site can have these languages, less where in Sando.toml they
+/// would be.
+fn languages(locales: &[String]) -> Result<(), String> {
+    config::check_locales(locales).map_err(|message| match message.split_once(": ") {
+        Some((_, reason)) => reason.to_owned(),
+        None => message,
+    })
+}
+
+/// Whether a site can be written into `dir`: nothing is there yet, or a
+/// repository with nothing in it.
+fn vacant(dir: &Path) -> anyhow::Result<()> {
+    ensure!(!dir.as_os_str().is_empty(), "name a directory");
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => {
+            let taken = entries.any(|entry| entry.is_ok_and(|entry| entry.file_name() != ".git"));
+            ensure!(!taken, "{} is not empty", dir.display());
+            Ok(())
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("reading {}", dir.display())),
+    }
+}
+
+/// The package's name when only the directory is given.
+fn named_by(dir: &Path) -> anyhow::Result<String> {
+    let path = std::path::absolute(dir).context("reading the current directory")?;
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name =
+        name.with_context(|| format!("name the package of {} with --name", dir.display()))?;
+    spelled(name).with_context(|| format!("naming the package {name:?}; --name takes another"))?;
+    Ok(name.to_owned())
+}
+
+/// Cargo's rule for a package's name.
+fn spelled(name: &str) -> anyhow::Result<()> {
+    ensure!(
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+        "a package's name is letters, digits, - and _, and starts with a letter"
+    );
+    Ok(())
+}
+
+/// Names that a package made of a library and a binary cannot have: Rust's
+/// keywords, its own crates, and the directories cargo keeps beside a binary.
+const RESERVED: &str = "abstract alloc as async await become box break build const continue core \
+    crate deps do dyn else enum examples extern false final fn for gen if impl in incremental let \
+    loop macro match mod move mut override priv proc_macro pub ref return self static std struct \
+    super test trait true try type typeof union unsafe unsized use virtual where while yield";
+
+/// Refuses a name that cannot be the package's in this template: one that
+/// cargo refuses, or that something in the site has already.
+fn package(name: &str, template: Template) -> anyhow::Result<()> {
+    spelled(name)?;
+    let library = name.replace('-', "_");
+    ensure!(
+        !RESERVED.split_whitespace().any(|word| word == library),
+        "{name:?} is a name Rust or cargo keeps for itself; --name takes another"
+    );
+    let manifest: DocumentMut = text(&format!("{}/manifest.toml", template.name()))?.parse()?;
+    let depended = DEPENDENCIES
+        .iter()
+        .filter_map(|table| manifest.get(table)?.as_table_like())
+        .flat_map(|table| table.iter().map(|(name, _)| name.replace('-', "_")))
+        .any(|dependency| dependency == library);
+    let run = FILES.iter().any(|(path, _)| {
+        let binary = path.strip_prefix(template.name());
+        binary.and_then(|path| path.strip_prefix("/src/bin/")) == Some(&format!("{library}.rs"))
+    });
+    ensure!(
+        !depended && !run,
+        "the site already has something named {name:?}; --name takes another"
+    );
+    Ok(())
+}
+
+/// A template's text, by its path in `templates/`.
+fn text(path: &str) -> anyhow::Result<&'static str> {
+    let found = FILES.iter().find(|(name, _)| *name == path);
+    let (_, bytes) = found.with_context(|| format!("no template {path}"))?;
+    std::str::from_utf8(bytes).with_context(|| format!("{path} is not text"))
+}
+
+impl Site {
+    /// Every file of the site, by its path in it.
+    fn files(&self) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
+        let mut files = BTreeMap::new();
+        for layer in ["site", self.template.name(), self.deploy.name()] {
+            for (path, bytes) in FILES {
+                let Some(path) = path
+                    .strip_prefix(layer)
+                    .and_then(|path| path.strip_prefix('/'))
+                else {
+                    continue;
+                };
+                // The catalogues of languages it does not have.
+                if let Some((code, _)) = path
+                    .strip_prefix("locales/")
+                    .and_then(|path| path.split_once('/'))
+                    && !self.locales.iter().any(|locale| locale == code)
+                {
+                    continue;
+                }
+                let contents = match std::str::from_utf8(bytes) {
+                    Ok(text) => self
+                        .fill(path, text)
+                        .with_context(|| format!("the template's {path}"))?
+                        .into_bytes(),
+                    Err(_) => bytes.to_vec(),
+                };
+                // Under other names in `templates/`, where cargo and git would
+                // take them for their own.
+                let path = match path {
+                    "manifest.toml" => "Cargo.toml",
+                    "gitignore" => ".gitignore",
+                    path => path,
+                };
+                files.insert(path.to_owned(), contents);
+            }
+        }
+        Ok(files)
+    }
+
+    /// A template's text as this site has it.
+    fn fill(&self, path: &str, text: &str) -> anyhow::Result<String> {
+        let mut text = parts(text, &[self.template.name(), self.deploy.name()]);
+        match path {
+            "manifest.toml" => text = manifest(&text, crate::new::text(WORKSPACE)?)?,
+            "Sando.toml" if !self.locales.is_empty() => {
+                let mut config: DocumentMut = text.parse()?;
+                config["i18n"]["source"] = self.locales[0].as_str().into();
+                config["i18n"]["locales"] = self
+                    .locales
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Array>()
+                    .into();
+                text = config.to_string();
+            }
+            "mise.toml" => text = text.replace("SANDO_VERSION", env!("CARGO_PKG_VERSION")),
+            _ => {}
+        }
+        let example = self.template.example();
+        let library = |name: &str| name.replace('-', "_");
+        Ok(text
+            .replace(example, &self.name)
+            .replace(&library(example), &library(&self.name)))
+    }
+}
+
+/// `text` with only the marked parts whose names were chosen, and no marks.
+fn parts(text: &str, chosen: &[&str]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut keep = true;
+    for line in text.split_inclusive('\n') {
+        match line.split_once("sdo-new:") {
+            Some((_, names)) => {
+                keep = names
+                    .split_whitespace()
+                    .any(|name| name == "end" || chosen.contains(&name));
+            }
+            None if keep => kept.push_str(line),
+            None => {}
+        }
+    }
+    kept
+}
+
+const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+/// An example's manifest as a package of its own: what it takes from the
+/// workspace is written out, and what is the example's alone is left out.
+fn manifest(example: &str, workspace: &str) -> anyhow::Result<String> {
+    let mut manifest: DocumentMut = example.parse()?;
+    let workspace: DocumentMut = workspace.parse()?;
+    let shared = workspace.get("workspace").context("[workspace]")?;
+
+    let package = manifest["package"].as_table_mut().context("[package]")?;
+    for key in ["description", "license"] {
+        package.remove(key);
+    }
+    package.insert("version", "0.1.0".into());
+    let edition = shared["package"]["edition"].as_str().context("edition")?;
+    package.insert("edition", edition.into());
+
+    for table in DEPENDENCIES {
+        let Some(table) = manifest.get_mut(table).and_then(Item::as_table_like_mut) else {
+            continue;
+        };
+        let names: Vec<_> = table.iter().map(|(name, _)| name.to_owned()).collect();
+        for name in names {
+            let own = table.get(&name).context("a dependency")?;
+            if own.get("workspace").is_none() {
+                continue;
+            }
+            let whole = shared["dependencies"]
+                .get(&name)
+                .with_context(|| format!("{name} in the workspace"))?;
+            let dependency = resolved(own, whole).with_context(|| name.clone())?;
+            // `name.workspace = true` keeps the comment above it on `workspace`.
+            let above = own
+                .as_table_like()
+                .filter(|own| own.is_dotted())
+                .and_then(|own| own.key("workspace")?.leaf_decor().prefix().cloned());
+            table.insert(&name, Item::Value(dependency));
+            if let (Some(above), Some(mut key)) = (above, table.key_mut(&name)) {
+                key.leaf_decor_mut().set_prefix(above);
+            }
+        }
+    }
+
+    manifest.remove("lints");
+    let mut text = manifest.to_string();
+    for (tool, lints) in shared["lints"].as_table_like().context("lints")?.iter() {
+        let lints = lints.as_table().context("a table of lints")?;
+        text.push_str(&format!("\n[lints.{tool}]\n{lints}"));
+    }
+    Ok(text)
+}
+
+/// A dependency with what the workspace says of it, and not where it is on
+/// this disk.
+fn resolved(own: &Item, workspace: &Item) -> anyhow::Result<Value> {
+    if let Some(version) = workspace.as_str()
+        && own.get("features").is_none()
+    {
+        return Ok(version.into());
+    }
+    let mut whole = InlineTable::new();
+    let version = workspace
+        .as_str()
+        .or_else(|| workspace.get("version")?.as_str());
+    whole.insert("version", version.context("no version")?.into());
+    if let Some(default) = workspace.get("default-features").and_then(Item::as_bool) {
+        whole.insert("default-features", default.into());
+    }
+    let features: Array = [workspace, own]
+        .into_iter()
+        .filter_map(|item| item.get("features")?.as_array())
+        .flat_map(|features| features.iter().filter_map(Value::as_str))
+        .collect();
+    if !features.is_empty() {
+        whole.insert("features", features.into());
+    }
+    if whole.len() == 1 {
+        return Ok(version.context("no version")?.into());
+    }
+    Ok(whole.into())
+}
+
+fn write(site: &Site, dir: &Path) -> anyhow::Result<()> {
+    let files = site.files()?;
+    for (path, contents) in &files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir))?;
+        std::fs::write(&path, contents).with_context(|| path.display().to_string())?;
+    }
+    catalogues(site, dir, &files)
+}
+
+/// Every language gets a catalogue with the templates' messages in it, ready
+/// to translate; those the example has are translated already.
+fn catalogues(site: &Site, dir: &Path, files: &BTreeMap<String, Vec<u8>>) -> anyhow::Result<()> {
+    let mut messages = Vec::new();
+    for (path, contents) in files.range("templates/".to_owned()..) {
+        if site.locales.is_empty() || !path.starts_with("templates/") {
+            break;
+        }
+        let template = std::str::from_utf8(contents)?;
+        messages.extend(extract::from_str(template, path, &Syntax::default())?);
+    }
+    for code in &site.locales {
+        let path = dir.join("locales").join(code).join("messages.po");
+        merge::create_catalog(&path, code)?;
+        merge::into_catalog(&path, code, &messages)?;
+    }
+    Ok(())
+}
+
+/// Makes `dir` a repository, unless it is in one or there is no git.
+fn init(dir: &Path) {
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.args(args).current_dir(dir);
+        git.stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    let inside = git(&["rev-parse", "--is-inside-work-tree"]);
+    if inside.is_ok_and(|status| !status.success())
+        && !git(&["init"]).is_ok_and(|status| status.success())
+    {
+        status::warn("git init failed, so the site is not a repository");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_site(name: &str) -> impl Iterator<Item = Site> {
+        [Template::Askamastar, Template::Static]
+            .into_iter()
+            .flat_map(move |template| {
+                template.deployments().iter().map(move |deploy| Site {
+                    name: name.to_owned(),
+                    template,
+                    deploy: *deploy,
+                    locales: match template {
+                        Template::Askamastar => Vec::new(),
+                        Template::Static => vec!["en-GB".to_owned(), "fr-FR".to_owned()],
+                    },
+                })
+            })
+    }
+
+    #[test]
+    fn a_site_has_nothing_of_the_example_it_came_from() {
+        for site in every_site("corner-shop") {
+            let files = site.files().expect("the site is written");
+            for name in [
+                "Cargo.toml",
+                "Sando.toml",
+                ".gitignore",
+                "mise.toml",
+                "README.md",
+            ] {
+                assert!(files.contains_key(name), "{site:?} has {name}");
+            }
+            for (path, contents) in &files {
+                let text = String::from_utf8_lossy(contents);
+                for left in [
+                    site.template.example(),
+                    &site.template.example().replace('-', "_"),
+                    "sdo-new:",
+                    "SANDO_VERSION",
+                    "workspace",
+                ] {
+                    assert!(!text.contains(left), "{site:?}: {path} has {left}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_deployment_brings_its_own_files_and_parts() {
+        for site in every_site("site") {
+            let files = site.files().expect("the site is written");
+            let has = |path: &str, text: &str| {
+                files
+                    .get(path)
+                    .is_some_and(|file| String::from_utf8_lossy(file).contains(text))
+            };
+            let workers = site.deploy == Deploy::Workers;
+            assert_eq!(has("wrangler.toml", "name = \"site\""), workers);
+            assert_eq!(has("mise.toml", "[tasks.deploy]"), workers);
+            let container = site.deploy == Deploy::Container;
+            assert_eq!(has("Dockerfile", "nano-web"), container);
+            assert_eq!(has("mise.toml", "[tasks.image]"), container);
+            let is_static = site.template == Template::Static;
+            assert_eq!(has("mise.toml", "tailwindcss"), is_static);
+            assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);
+            assert_eq!(has("Sando.toml", "as = \"binary\""), !is_static);
+        }
+    }
+
+    #[test]
+    fn a_manifest_takes_in_what_the_workspace_said() {
+        let example = r#"
+[package]
+name = "example"
+description = "An example"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+own = "2"
+sando = { workspace = true, features = ["assets"] }
+# Read by the forms.
+serde.workspace = true
+
+[lints]
+workspace = true
+"#;
+        let workspace = r#"
+[workspace]
+members = []
+
+[workspace.package]
+version = "9.9.9"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Moves with the version.
+sando = { path = "crates/sando", version = "0.5.1", default-features = false }
+anyhow = "1"
+serde = { version = "1.0", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+strip = true
+"#;
+        assert_eq!(
+            manifest(example, workspace).expect("both parse"),
+            r#"
+[package]
+name = "example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+own = "2"
+sando = { version = "0.5.1", default-features = false, features = ["assets"] }
+# Read by the forms.
+serde = { version = "1.0", features = ["derive"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+"#
+        );
+    }
+
+    #[test]
+    fn a_name_the_site_could_not_have_is_refused() {
+        for name in ["", "2go", "my.site", "my site", "static", "test", "askama"] {
+            assert!(package(name, Template::Static).is_err(), "{name:?}");
+        }
+        // The extractor is a binary of the static site's.
+        assert!(package("messages", Template::Static).is_err());
+        for name in ["site", "corner-shop", "Shop_2"] {
+            package(name, Template::Static).expect(name);
+        }
+    }
+
+    #[test]
+    fn marked_parts_are_kept_by_name() {
+        let text = "a\n# sdo-new: files workers\nb\n# sdo-new: end\n<!-- sdo-new: container -->\nc\n<!-- sdo-new: end -->\nd\n";
+        assert_eq!(parts(text, &["static", "files"]), "a\nb\nd\n");
+        assert_eq!(parts(text, &["static", "container"]), "a\nc\nd\n");
+    }
+
+    #[test]
+    fn a_directory_is_named_as_a_shell_reads_it() {
+        assert_eq!(quoted(Path::new("../site")), "../site");
+        assert_eq!(quoted(Path::new("Bob's site")), r"'Bob'\''s site'");
+    }
+}

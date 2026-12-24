@@ -1,9 +1,13 @@
-//! The list itself, which knows nothing of the web. It is in memory, so it
-//! begins again whenever the app does.
+//! Where the list is kept, and who is told when it changes. It is in memory,
+//! so it begins again whenever the app does.
+//!
+//! Every read and write is here, async and able to fail as a database's are,
+//! so keeping the list elsewhere changes this file and what opens it.
 
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use tokio::sync::watch::{Receiver, Sender};
+use askamastar::{Changes, Topics};
 
 #[derive(Clone)]
 pub struct Item {
@@ -12,39 +16,40 @@ pub struct Item {
     pub done: bool,
 }
 
+/// What a page can follow.
+#[derive(Hash)]
+enum Topic {
+    List,
+}
+
 #[derive(Clone)]
 pub struct Items {
     all: Arc<Mutex<Vec<Item>>>,
-    /// Sent to at every change.
-    changed: Sender<()>,
-}
-
-impl Default for Items {
-    fn default() -> Self {
-        let items = Self {
-            all: Arc::default(),
-            changed: Sender::default(),
-        };
-        for title in ["Bread", "Milk", "Washing-up liquid"] {
-            items.add(title);
-        }
-        items
-    }
+    topics: Topics<Topic>,
 }
 
 impl Items {
-    pub fn all(&self) -> Vec<Item> {
-        self.lock().clone()
-    }
-
-    pub fn changed(&self) -> Receiver<()> {
-        self.changed.subscribe()
-    }
-
-    pub fn add(&self, title: &str) {
-        if title.is_empty() {
-            return;
+    pub async fn open() -> Result<Self, Infallible> {
+        let items = Self {
+            all: Arc::default(),
+            topics: Topics::default(),
+        };
+        for title in ["Bread", "Milk", "Washing-up liquid"] {
+            items.add(title).await?;
         }
+        Ok(items)
+    }
+
+    pub async fn all(&self) -> Result<Vec<Item>, Infallible> {
+        Ok(self.lock().clone())
+    }
+
+    /// Every change to the list, for a page that shows it.
+    pub fn changes(&self) -> Changes {
+        self.topics.follow([Topic::List])
+    }
+
+    pub async fn add(&self, title: &str) -> Result<(), Infallible> {
         self.change(|items| {
             items.push(Item {
                 id: items.last().map_or(1, |last| last.id + 1),
@@ -52,23 +57,27 @@ impl Items {
                 done: false,
             });
         });
+        Ok(())
     }
 
-    pub fn tick(&self, id: u32, done: bool) {
+    pub async fn tick(&self, id: u32, done: bool) -> Result<(), Infallible> {
         self.change(|items| {
             if let Some(item) = items.iter_mut().find(|item| item.id == id) {
                 item.done = done;
             }
         });
+        Ok(())
     }
 
-    pub fn remove(&self, id: u32) {
+    pub async fn remove(&self, id: u32) -> Result<(), Infallible> {
         self.change(|items| items.retain(|item| item.id != id));
+        Ok(())
     }
 
+    /// Pages are told once the change is made, and read the list again.
     fn change(&self, change: impl FnOnce(&mut Vec<Item>)) {
         change(&mut self.lock());
-        self.changed.send_replace(());
+        self.topics.changed([Topic::List]);
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Item>> {

@@ -1,0 +1,1 @@
+../../../../examples/askamastar/build.rs

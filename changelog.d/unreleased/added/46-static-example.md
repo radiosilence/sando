@@ -1,0 +1,1 @@
+- **A static example.** `examples/static` is a site to prerender, in three languages, with its stylesheet from Tailwind and a page for addresses that are not there.

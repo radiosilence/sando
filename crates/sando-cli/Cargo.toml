@@ -17,10 +17,13 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+# Writes a new site's catalogues.
+askama_gettext = "0.1.2"
 axum = { workspace = true, features = ["http1", "tokio"] }
 bytes.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
+cliclack = "0.5.8"
 futures-util = { version = "0.3.34", default-features = false }
 globset = "0.4.22"
 http.workspace = true
@@ -38,6 +41,7 @@ serde_json.workspace = true
 signal-hook.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "time", "io-util", "fs"] }
 toml.workspace = true
+toml_edit = { version = "0.25.22", default-features = false, features = ["display", "parse"] }
 ureq.workspace = true
 
 [dev-dependencies]
