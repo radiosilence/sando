@@ -1,0 +1,1 @@
+- **`sdo dev` and `sdo serve` offer the next free port when theirs is taken.** Without a terminal to ask on they stop, and the error names that port. `sdo serve` finds out before it builds, not after.

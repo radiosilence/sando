@@ -5,7 +5,7 @@
 //! ending it with its parent needs `PR_SET_PDEATHSIG` from an unsafe
 //! `pre_exec`, which the workspace forbids, and exists only on Linux.
 
-use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
@@ -192,21 +192,18 @@ pub fn one_binary(mut binaries: Vec<(String, PathBuf)>, package: &str) -> anyhow
     }
 }
 
-/// Starts the app, waits for it to be ready, then waits for it to exit,
-/// passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
+/// Starts the app where `listener` listens, waits for it to be ready, then
+/// waits for it to exit, passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
 pub fn serve(
     project: &Project,
     program: Program,
-    addr: SocketAddr,
+    listener: TcpListener,
     assets: &Path,
 ) -> anyhow::Result<ExitCode> {
-    // Readiness asks the address, so anything already answering there would
-    // pass it for the app.
-    match TcpListener::bind(addr) {
-        Ok(listener) => drop(listener),
-        Err(error) if error.kind() == ErrorKind::AddrInUse => bail!("{addr} is already in use"),
-        Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
-    }
+    let addr = listener.local_addr().context("reading the address")?;
+    // Held until now, and so through the build: readiness asks the address,
+    // and anything else answering there would pass for the app.
+    drop(listener);
     let mut app = Started::spawn(project, program, addr, assets)?;
     let outcome = run(
         &mut app.child,

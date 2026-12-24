@@ -250,8 +250,8 @@ fn a_port_already_in_use_is_refused_before_the_app_starts() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains(&format!("{addr} is already in use"))),
-        "the error names the address: {lines:?}"
+            .any(|l| l.contains(&format!("{addr} is already in use; `--port "))),
+        "the error names the address and a port that is free: {lines:?}"
     );
     assert!(
         !lines.iter().any(|l| l == "started"),

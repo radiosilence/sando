@@ -1,0 +1,1 @@
+- **`sdo dev` and `sdo serve` take `--port`,** and `--addr` takes what people type: `localhost:8080`, `:8080`, `0.0.0.0` or an address copied from a browser. What it leaves out is the address in `Sando.toml`, or `127.0.0.1:3000`.

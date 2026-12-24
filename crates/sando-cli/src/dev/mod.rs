@@ -20,7 +20,7 @@ mod proxy;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
@@ -49,22 +49,20 @@ pub struct Failure {
     pub detail: String,
 }
 
-pub fn run(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
+pub fn run(project: Project, listener: TcpListener) -> anyhow::Result<ExitCode> {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the runtime")?
-        .block_on(session(project, addr))
+        .block_on(session(project, listener))
 }
 
-async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
-    let listener = match tokio::net::TcpListener::bind(addr).await {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-            bail!("{addr} is already in use")
-        }
-        Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
-    };
+async fn session(project: Project, listener: TcpListener) -> anyhow::Result<ExitCode> {
+    let shown = probe_addr(listener.local_addr().context("reading the address")?);
+    listener
+        .set_nonblocking(true)
+        .context("preparing the listener")?;
+    let listener = tokio::net::TcpListener::from_std(listener).context("preparing the listener")?;
     let project = Arc::new(project);
     let layout = Arc::new(Layout::read(&project).await?);
     if layout.public.exists() {
@@ -83,14 +81,14 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
     status::say(
         "Building",
-        format_args!("the app, to serve on http://{}", probe_addr(addr)),
+        format_args!("the app, to serve on http://{shown}"),
     );
 
     let mut session = Session {
         project,
         layout,
         shared,
-        shown: probe_addr(addr),
+        shown,
         current: None,
         basis: None,
         dirty: true,

@@ -49,7 +49,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 
 An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and the two sites that `sdo new` starts from.
 
-`sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
+When something already listens on the address, which would answer for the app, `sdo` offers the next free port on a terminal; anywhere else it stops, and the error names that port. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
 ## Commands
 
@@ -58,11 +58,13 @@ An app in another language uses them as [Other languages](#other-languages) desc
 | Command | Does |
 |---|---|
 | `sdo new [DIR]` | Writes a new site ([Starting a site](#starting-a-site)). |
-| `sdo dev [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `--addr`, `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
+| `sdo dev [--port PORT] [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
 | `sdo build [--as KIND]` | Publishes the assets, builds the app in release mode and makes what is deployed, in `dist/` beside `Sando.toml`: `pages`, by running it and crawling it (below), or a `binary` or a `worker` ([Deploying](#deploying)). `--as` is over `[build].as`. |
-| `sdo serve [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
+| `sdo serve [--port PORT] [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
+
+`--addr` is over the address in `Sando.toml`, and `--port` over the port of either. What `--addr` leaves out is the configured one, so `:8080` changes the port alone and does not open the site to the network. `localhost` is `127.0.0.1`, and a leading `http://` is ignored.
 
 ## Developing
 
