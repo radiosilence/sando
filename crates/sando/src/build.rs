@@ -154,7 +154,9 @@ fn generate(project: &Project, embedded: Option<&str>) -> String {
         "pub const EMBEDDED: Option<&[::sando::Embedded]> = {embedded};"
     )
     .ok();
-    out
+    // An application takes the ones it needs, and included in a private module
+    // the rest would each be a warning.
+    out.replace("\npub const ", "\n#[allow(dead_code)]\npub const ")
 }
 
 #[cfg(test)]
@@ -170,5 +172,24 @@ mod tests {
             "&[\n    ::sando::Embedded { name: \"style.css\", published: \"style.1a2b3c4d.css\", bytes: Some(include_bytes!(\"/site/public/style.1a2b3c4d.css\")) },\n]"
         );
         assert!(embedded(published, &manifest, false).contains("bytes: None"));
+    }
+
+    #[test]
+    fn no_constant_has_to_be_used() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let file = dir.path().join(crate::config::FILE);
+        std::fs::write(
+            &file,
+            "[site]\norigin = \"https://example.com\"\n\n[app]\npackage = \"site\"\n",
+        )
+        .expect("writing Sando.toml");
+        let source = generate(&Project::load(&file).expect("it loads"), None);
+        let constants = source.matches("pub const ").count();
+        assert_eq!(constants, 3, "ORIGIN, ENTRIES and EMBEDDED: {source}");
+        assert_eq!(
+            source.matches("\n#[allow(dead_code)]\npub const ").count(),
+            constants,
+            "{source}"
+        );
     }
 }
