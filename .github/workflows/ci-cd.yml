@@ -197,6 +197,7 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -209,6 +210,10 @@ jobs:
       - name: Clippy
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # What an app has of the library on Cloudflare Workers.
+      - name: Clippy for wasm
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: cargo clippy -p sando --target wasm32-unknown-unknown --features assets --locked -- -D warnings
       - name: Run tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --locked

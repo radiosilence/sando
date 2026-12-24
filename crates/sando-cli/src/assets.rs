@@ -18,10 +18,12 @@ use std::process::Command;
 
 use anyhow::{Context as _, bail};
 use sando::config::{Project, substitute};
+use sando::manifest::Manifest;
 use sando::pipeline::{Options, publish};
 
-/// Stages and publishes the assets, returning the published directory.
-pub fn build(project: &Project) -> anyhow::Result<PathBuf> {
+/// Stages and publishes the assets, returning the published directory and
+/// what each is called there.
+pub fn build(project: &Project) -> anyhow::Result<(PathBuf, Manifest)> {
     let staging = project.root.join("target/sando/assets");
     stage(project, &staging)?;
     let published = project.root.join("target/sando/public");
@@ -30,7 +32,7 @@ pub fn build(project: &Project) -> anyhow::Result<PathBuf> {
         "Published",
         crate::status::plural(names.len(), "asset", "assets"),
     );
-    Ok(published)
+    Ok((published, names))
 }
 
 /// How the configuration asks for the assets to be published.

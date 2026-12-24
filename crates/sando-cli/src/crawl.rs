@@ -19,6 +19,11 @@
 //! with a page, not a redirect, so any status but 200 fails the build, after
 //! the crawl has found every such path.
 //!
+//! The one page with another status is `[prerender].not_found`, which has to
+//! answer 404 and is written as the `404.html` that static hosts look for.
+//! `[prerender].headers` adds what the app answered with besides its bodies
+//! (`headers`).
+//!
 //! The app is stopped with SIGINT once the crawl is done, not SIGTERM, which
 //! a service following the standard answers by serving on while an ingress
 //! drops it; `app::with_app` escalates to SIGTERM and SIGKILL.
@@ -30,7 +35,11 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+use sando::config::Project;
 use sando::pipeline::{css_references, json_references};
+use ureq::http::StatusCode;
+
+use crate::headers::{self, Headers};
 
 /// What a link may hold that a request line may not, encoded on the way out.
 /// `%` is not among them, so a link already encoded is sent as written.
@@ -85,18 +94,10 @@ impl Kind {
     }
 }
 
-/// Crawls the app at `addr` into `dist`, which is cleared first.
-pub fn crawl(
-    addr: SocketAddr,
-    entries: &[String],
-    skip: &[String],
-    origin: Option<&str>,
-    dist: &Path,
-) -> anyhow::Result<Summary> {
-    if dist.exists() {
-        std::fs::remove_dir_all(dist).with_context(|| format!("clearing {}", dist.display()))?;
-    }
-    std::fs::create_dir_all(dist).with_context(|| format!("creating {}", dist.display()))?;
+/// Crawls the app at `addr` into `dist`, which is empty.
+pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result<Summary> {
+    let origin = project.config.site.origin.as_deref();
+    let skip = &project.config.prerender.skip;
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
@@ -109,14 +110,18 @@ pub fn crawl(
     let mut queue = VecDeque::new();
     // Each path's key to what first linked it, for the failure's message.
     let mut found_in = BTreeMap::new();
+    let not_found = project.not_found.iter();
+    let entries = project.entries.iter();
     let starts = std::iter::once(("/", "the crawl's start"))
-        .chain(entries.iter().map(|e| (e.as_str(), "[prerender].entries")));
+        .chain(not_found.map(|path| (path.as_str(), "[prerender].not_found")))
+        .chain(entries.map(|path| (path.as_str(), "[prerender].entries")));
     for (path, from) in starts {
         if found_in.insert(key(path), from.to_owned()).is_none() {
             queue.push_back(path.to_owned());
         }
     }
 
+    let mut headers = Headers::default();
     let mut written = BTreeSet::new();
     let mut pages = 0;
     let mut broken = Vec::new();
@@ -127,11 +132,19 @@ pub fn crawl(
             .call()
             .with_context(|| format!("fetching {path}"))?;
         let status = response.status();
-        if status != ureq::http::StatusCode::OK {
-            broken.push(format!(
-                "{path} ({status}), linked from {}",
-                found_in[&key(&path)]
-            ));
+        let is_not_found = project.not_found.contains(&path);
+        let wanted = if is_not_found {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::OK
+        };
+        if status != wanted {
+            let why = if is_not_found {
+                "which has to answer 404 as [prerender].not_found".to_owned()
+            } else {
+                format!("linked from {}", found_in[&key(&path)])
+            };
+            broken.push(format!("{path} ({status}), {why}"));
             continue;
         }
         let kind = Kind::of(
@@ -161,25 +174,47 @@ pub fn crawl(
             }
         }
 
-        let file = file_for(dist, &key(&path), kind)?;
+        // A host serves the page at whatever address is not there, so it is
+        // written by the name hosts look for, and has no headers of its own.
+        let address = if is_not_found {
+            if kind != Kind::Page {
+                bail!("{path} answered with something other than HTML, which 404.html cannot hold");
+            }
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            format!("{dir}/404.html")
+        } else {
+            let key = key(&path);
+            let address = if kind == Kind::Page && !names_html(&key) && key != "/" {
+                format!("{key}/")
+            } else {
+                key.clone()
+            };
+            let sent = response.headers().iter();
+            let sent = sent.filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)));
+            headers.record(&address, sent);
+            key
+        };
+        let file = file_for(dist, &address, kind)?;
         if !written.insert(file.clone()) {
             bail!(
                 "{path} would overwrite {}, written for another path",
                 file.display()
             );
         }
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating {}", parent.display()))?;
-        }
-        std::fs::write(&file, &body).with_context(|| format!("writing {}", file.display()))?;
+        crate::build::write(&file, &body)?;
         if kind == Kind::Page {
             pages += 1;
         }
     }
 
     if !broken.is_empty() {
-        bail!("paths that did not answer 200:\n  {}", broken.join("\n  "));
+        bail!(
+            "paths that did not answer as they should:\n  {}",
+            broken.join("\n  ")
+        );
+    }
+    if project.config.prerender.headers {
+        crate::build::write(&dist.join(headers::FILE), headers.render()?.as_bytes())?;
     }
     Ok(Summary {
         pages,
@@ -434,6 +469,13 @@ fn key(path: &str) -> String {
     }
 }
 
+/// Whether a path names an HTML file, as `/privacy.html` does.
+fn names_html(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
 /// Where the response at `key` is written: a page as `index.html` in its
 /// directory unless its path already names an HTML file, anything else at its
 /// path, each segment percent-decoded as a static host decodes the request.
@@ -448,11 +490,8 @@ fn file_for(dist: &Path, key: &str, kind: Kind) -> anyhow::Result<PathBuf> {
         }
         file.push(segment.as_ref());
     }
-    let named = Path::new(key)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
     match kind {
-        Kind::Page if named => Ok(file),
+        Kind::Page if names_html(key) => Ok(file),
         Kind::Page => Ok(file.join("index.html")),
         _ if key == "/" => {
             bail!("/ answered with something other than HTML, which dist/ cannot hold")

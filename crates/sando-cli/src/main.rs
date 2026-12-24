@@ -1,5 +1,5 @@
-//! `sdo`: builds a server-rendered site, runs it, crawls it into `dist/`,
-//! and (in time) reloads it.
+//! `sdo`: runs a server-rendered site as it is developed, and builds it as
+//! pages, one binary or a Cloudflare Worker.
 //!
 //! The app is any program that serves HTTP. `sdo` tells it where to listen
 //! (`SANDO_ADDR`) and where its built assets are (`SANDO_ASSETS`), and waits
@@ -8,8 +8,10 @@
 
 mod app;
 mod assets;
+mod build;
 mod crawl;
 mod dev;
+mod headers;
 mod status;
 
 use std::io::Write;
@@ -20,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::Context as _;
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
-use sando::config::{Launch, Project};
+use sando::config::{BuildAs, Launch, Project};
 
 /// Where `sdo dev` and `sdo serve` listen when neither `--addr` nor
 /// `Sando.toml` says.
@@ -42,6 +44,7 @@ Examples:
   sdo dev                        Develop, with every change shown in the open pages
   sdo check                      Validate Sando.toml and show what it resolves to
   sdo build                      Prerender the site into dist/
+  sdo build --as binary          One file, with the assets inside
   sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
   sdo -C sites/blog serve        Run the site in another directory
   sdo completions zsh > ~/.zfunc/_sdo
@@ -76,8 +79,12 @@ enum Command {
     },
     /// Validate Sando.toml and show what it resolves to.
     Check,
-    /// Build the assets and the app, and crawl the app into dist/.
-    Build,
+    /// Build the site as it is deployed, into dist/.
+    Build {
+        /// What to build it as, over `[build].as` (default pages).
+        #[arg(long = "as", value_name = "KIND")]
+        kind: Option<Kind>,
+    },
     /// Build the assets and the app in release mode, and run it.
     Serve {
         /// The address to listen on, over `[serve].addr` (default 127.0.0.1:3000).
@@ -94,6 +101,27 @@ Install, for example:
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+}
+
+/// What `sdo build` makes.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Kind {
+    /// Every page and asset as a file, for a static host.
+    Pages,
+    /// The app as one file, with its assets inside.
+    Binary,
+    /// The app as a Cloudflare Worker, and its assets.
+    Worker,
+}
+
+impl From<Kind> for BuildAs {
+    fn from(kind: Kind) -> Self {
+        match kind {
+            Kind::Pages => Self::Pages,
+            Kind::Binary => Self::Binary,
+            Kind::Worker => Self::Worker,
+        }
+    }
 }
 
 /// Writes to stdout, treating a reader that has gone (`sdo check | head`) as
@@ -148,36 +176,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let (cwd, project) = discover()?;
             print(|out| check(out, &project, &cwd))
         }
-        Command::Build => {
+        Command::Build { kind } => {
             let (cwd, project) = discover()?;
-            let assets = assets::build(&project)?;
-            let program = app::build(&project)?;
-            let dist = project.root.join("dist");
-            let summary = app::with_app(&project, program, &assets, |addr| {
-                status::say("Crawling", format_args!("http://{addr}"));
-                crawl::crawl(
-                    addr,
-                    &project.entries,
-                    &project.config.prerender.skip,
-                    project.config.site.origin.as_deref(),
-                    &dist,
-                )
-            })?;
-            let shown = dist.strip_prefix(&cwd).unwrap_or(&dist);
-            print(|out| {
-                writeln!(
-                    out,
-                    "Prerendered {} pages and {} assets into {}",
-                    summary.pages,
-                    summary.files,
-                    shown.display()
-                )
-            })
+            let kind = kind.map_or(project.config.build.kind, BuildAs::from);
+            let made = build::build(&project, kind, &cwd)?;
+            print(|out| writeln!(out, "{made}"))
         }
         Command::Serve { addr } => {
             let (_, project) = discover()?;
             let addr = addr.or(project.config.serve.addr).unwrap_or(DEFAULT_ADDR);
-            let assets = assets::build(&project)?;
+            let (assets, _) = assets::build(&project)?;
             let program = app::build(&project)?;
             app::serve(&project, program, addr, &assets)
         }
@@ -227,8 +235,17 @@ fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result
             )?;
         }
     }
+    let built = match project.config.build.kind {
+        BuildAs::Pages => "pages",
+        BuildAs::Binary => "one binary, with the assets inside",
+        BuildAs::Worker => "a Cloudflare Worker",
+    };
+    writeln!(out, "built as: {built}")?;
     if !project.entries.is_empty() {
         writeln!(out, "entries: {}", project.entries.join(" "))?;
+    }
+    if !project.not_found.is_empty() {
+        writeln!(out, "not found: {}", project.not_found.join(" "))?;
     }
     for step in &project.config.steps {
         writeln!(out, "step: {}", step.name)?;

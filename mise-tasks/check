@@ -8,6 +8,7 @@
 set -euo pipefail
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p sando --target wasm32-unknown-unknown --features assets --locked -- -D warnings
 cargo test --workspace --locked
 mise-tasks/examples
 mise-tasks/browser

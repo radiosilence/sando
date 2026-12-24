@@ -13,7 +13,7 @@
 //! own cargo holds the workspace's target directory.
 
 use std::io::{BufRead as _, BufReader};
-use std::net::{SocketAddr, TcpListener};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 mod stub;
 
-use stub::Stub;
+use stub::{Stub, free_addr};
 
 /// A cold debug build of the example and its dependencies, on a slow runner.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
@@ -50,12 +50,6 @@ impl Drop for Guard {
         self.0.kill().ok();
         self.0.wait().ok();
     }
-}
-
-fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("finding a free port")
 }
 
 /// The example as a package of its own in a temporary directory.

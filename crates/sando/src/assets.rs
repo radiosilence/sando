@@ -2,40 +2,36 @@
 //! tower service that serves them.
 //!
 //! `sdo` publishes the assets into the directory `SANDO_ASSETS` names, with a
-//! [`manifest`] of the name each was published under. A
-//! hashed name never changes its bytes, so it is served to be cached for a
-//! year; a fixed name may, so it is served for an hour.
-//!
-//! A debug build reads the manifest again whenever it changes on disk, so
-//! `sdo dev` can publish a new stylesheet under a new name without
-//! restarting the app. A release build reads it once.
+//! [`manifest`](crate::manifest) of the name each was published under. A
+//! program that `sdo build` makes to be deployed as one file, or as a Worker,
+//! carries them instead, in the `EMBEDDED` its build script writes. A hashed
+//! name never changes its bytes, so it is served to be cached for a year; a
+//! fixed name may, so it is served for an hour.
 
-use std::collections::BTreeMap;
+#[cfg(not(target_family = "wasm"))]
+mod directory;
+#[cfg(not(target_family = "wasm"))]
+mod memory;
+
 use std::convert::Infallible;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::SystemTime;
 
 use bytes::Bytes;
-use http::header::{CACHE_CONTROL, HeaderValue};
 use http::{Request, Response, StatusCode};
 use http_body_util::BodyExt as _;
 use http_body_util::combinators::UnsyncBoxBody;
-use tower_http::services::ServeFile;
 use tower_service::Service;
 
-use crate::manifest::{self, Manifest};
+#[cfg(not(target_family = "wasm"))]
+use self::directory::Directory;
+use crate::Embedded;
 
 /// The variable naming the published directory.
 pub const VAR: &str = "SANDO_ASSETS";
-
-/// For a name that carries its hash: its bytes never change.
-pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-/// For a fixed name, whose bytes may change under it.
-pub const HOUR: &str = "public, max-age=3600";
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -59,75 +55,51 @@ pub enum AssetsError {
     },
 }
 
-/// The published assets. Cloning shares one manifest.
+/// The published assets. Cloning shares them.
 #[derive(Debug, Clone)]
-pub struct Assets(Arc<Inner>);
+pub struct Assets(Arc<Source>);
 
+/// Where the published assets are.
 #[derive(Debug)]
-struct Inner {
-    dir: PathBuf,
-    manifest: PathBuf,
-    state: RwLock<State>,
-}
-
-#[derive(Debug)]
-struct State {
-    /// Source name to published name.
-    names: Manifest,
-    /// Published name to whether it carries a hash.
-    published: BTreeMap<String, bool>,
-    /// The manifest's modification time and length when it was read.
-    stamp: Option<(SystemTime, u64)>,
-}
-
-impl State {
-    fn read(path: &Path) -> Result<Self, AssetsError> {
-        let metadata = std::fs::metadata(path).map_err(|source| AssetsError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        let text = std::fs::read_to_string(path).map_err(|source| AssetsError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        let names: Manifest =
-            serde_json::from_str(&text).map_err(|source| AssetsError::Malformed {
-                path: path.to_owned(),
-                source,
-            })?;
-        let published = names
-            .iter()
-            .map(|(name, published)| (published.clone(), name != published))
-            .collect();
-        Ok(Self {
-            names,
-            published,
-            stamp: stamp(&metadata),
-        })
-    }
-}
-
-fn stamp(metadata: &std::fs::Metadata) -> Option<(SystemTime, u64)> {
-    Some((metadata.modified().ok()?, metadata.len()))
+enum Source {
+    #[cfg(not(target_family = "wasm"))]
+    Directory(Directory),
+    Embedded(&'static [Embedded]),
 }
 
 impl Assets {
+    /// The assets this program carries, or those in the directory
+    /// `SANDO_ASSETS` names when it carries none:
+    ///
+    /// ```ignore
+    /// sando::include_config!();
+    ///
+    /// let assets = sando::Assets::load(EMBEDDED)?;
+    /// ```
+    ///
+    /// The app reads the directory under `sdo dev` and `sdo serve`, and needs
+    /// nothing beside it once `sdo build` has made it a binary or a Worker.
+    pub fn load(embedded: Option<&'static [Embedded]>) -> Result<Self, AssetsError> {
+        match embedded {
+            Some(assets) => Ok(Self(Arc::new(Source::Embedded(assets)))),
+            #[cfg(not(target_family = "wasm"))]
+            None => Self::from_env(),
+            #[cfg(target_family = "wasm")]
+            None => Err(AssetsError::Unset),
+        }
+    }
+
     /// The assets in the directory `SANDO_ASSETS` names.
+    #[cfg(not(target_family = "wasm"))]
     pub fn from_env() -> Result<Self, AssetsError> {
         let dir = std::env::var_os(VAR).ok_or(AssetsError::Unset)?;
         Self::open(dir)
     }
 
     /// The assets `sdo` published into `dir`.
+    #[cfg(not(target_family = "wasm"))]
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, AssetsError> {
-        let dir = dir.into();
-        let manifest = dir.join(manifest::FILE);
-        let state = State::read(&manifest)?;
-        Ok(Self(Arc::new(Inner {
-            dir,
-            manifest,
-            state: RwLock::new(state),
-        })))
+        Directory::open(dir.into()).map(|dir| Self(Arc::new(Source::Directory(dir))))
     }
 
     /// The URL of the asset whose source path is `name`: `/logo.a1b2c3d4.png`
@@ -139,96 +111,116 @@ impl Assets {
     /// assets as literals, so an unknown one is a mistake in the template, and
     /// the page that names it fails rather than linking to nothing.
     pub fn href(&self, name: &str) -> String {
-        self.refresh();
-        let state = self.0.state.read().unwrap_or_else(PoisonError::into_inner);
-        match state.names.get(name) {
-            Some(published) => format!("/{published}"),
-            None => {
-                let available: Vec<_> = state.names.keys().map(String::as_str).collect();
-                panic!("no asset `{name}`. Available: {}", available.join(", "))
+        let published = match &*self.0 {
+            #[cfg(not(target_family = "wasm"))]
+            Source::Directory(dir) => dir.published(name),
+            Source::Embedded(assets) => assets
+                .iter()
+                .find(|asset| asset.name == name)
+                .map(|asset| asset.published.to_owned())
+                .ok_or_else(|| assets.iter().map(|asset| asset.name.to_owned()).collect()),
+        };
+        match published {
+            Ok(published) => format!("/{published}"),
+            Err(names) => {
+                let names: Vec<_> = names;
+                panic!("no asset `{name}`. Available: {}", names.join(", "))
             }
         }
     }
 
-    /// The directory the assets are published in.
-    pub fn dir(&self) -> &Path {
-        &self.0.dir
+    /// The directory the assets are published in, unless the program carries
+    /// them.
+    pub fn dir(&self) -> Option<&Path> {
+        match &*self.0 {
+            #[cfg(not(target_family = "wasm"))]
+            Source::Directory(dir) => Some(dir.path()),
+            Source::Embedded(_) => None,
+        }
     }
 
     /// A tower service answering each published name with its file, and
     /// anything else, the manifest and the source names included, with 404.
     /// For axum: `router.fallback_service(assets.service())`.
+    ///
+    /// A Worker's assets are served in front of it, so what reaches this
+    /// there is no asset, and the answer is always 404.
     pub fn service(&self) -> AssetService {
         AssetService(self.clone())
-    }
-
-    /// Whether `path` (a URL path without its leading `/`) is published, and
-    /// if so whether it carries a hash.
-    fn lookup(&self, path: &str) -> Option<bool> {
-        self.refresh();
-        let state = self.0.state.read().unwrap_or_else(PoisonError::into_inner);
-        state.published.get(path).copied()
-    }
-
-    /// In a debug build, reads the manifest again when its modification time
-    /// or length has changed. A manifest that cannot be read keeps the one
-    /// before it: `sdo` replaces it by renaming, so that is a moment between
-    /// two good ones rather than a state to serve.
-    fn refresh(&self) {
-        if !cfg!(debug_assertions) {
-            return;
-        }
-        let Ok(metadata) = std::fs::metadata(&self.0.manifest) else {
-            return;
-        };
-        let current = stamp(&metadata);
-        let known = self
-            .0
-            .state
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .stamp;
-        if current.is_none() || current == known {
-            return;
-        }
-        if let Ok(state) = State::read(&self.0.manifest) {
-            *self.0.state.write().unwrap_or_else(PoisonError::into_inner) = state;
-        }
     }
 }
 
 /// The body [`AssetService`] answers with.
 pub type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 
+type Answer = Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>>;
+
 /// Serves the published assets: see [`Assets::service`].
 #[derive(Debug, Clone)]
-pub struct AssetService(Assets);
+pub struct AssetService(
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(dead_code, reason = "a Worker's assets are served in front of it")
+    )]
+    Assets,
+);
 
 impl<B: Send + 'static> Service<Request<B>> for AssetService {
     type Response = Response<Body>;
     type Error = Infallible;
-    type Future = Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>>;
+    type Future = Answer;
 
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
         Poll::Ready(Ok(()))
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let path = request.uri().path().strip_prefix('/').unwrap_or_default();
-        let path = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
-        let Some(hashed) = self.0.lookup(&path) else {
-            return Box::pin(async { Ok(not_found()) });
+        let path = percent_encoding::percent_decode_str(path)
+            .decode_utf8_lossy()
+            .into_owned();
+        let answer = match &*self.0.0 {
+            Source::Directory(dir) => dir.is_hashed(&path).map(|is_hashed| {
+                let file = tower_http::services::ServeFile::new(dir.path().join(path));
+                served(file, request, is_hashed)
+            }),
+            Source::Embedded(assets) => assets
+                .iter()
+                .find(|asset| asset.published == path)
+                .and_then(|asset| Some((asset.name != path, asset.bytes?)))
+                .map(|(is_hashed, bytes)| served(memory::file(bytes), request, is_hashed)),
         };
-        let mut file = ServeFile::new(self.0.dir().join(path.as_ref()));
-        let cache = HeaderValue::from_static(if hashed { IMMUTABLE } else { HOUR });
-        Box::pin(async move {
-            let Ok(mut response) = file.call(request).await;
-            if response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED {
-                response.headers_mut().insert(CACHE_CONTROL, cache);
-            }
-            Ok(response.map(|body| body.boxed_unsync()))
-        })
+        answer.unwrap_or_else(|| Box::pin(async { Ok(not_found()) }))
     }
+
+    #[cfg(target_family = "wasm")]
+    fn call(&mut self, _: Request<B>) -> Self::Future {
+        Box::pin(async { Ok(not_found()) })
+    }
+}
+
+/// What `file` answers `request` with, cached as its name allows.
+#[cfg(not(target_family = "wasm"))]
+fn served<S, R, B>(mut file: S, request: Request<R>, is_hashed: bool) -> Answer
+where
+    S: Service<Request<R>, Response = Response<B>, Error = Infallible>,
+    S::Future: Send + 'static,
+    B: http_body_util::BodyExt<Data = Bytes, Error = std::io::Error> + Send + 'static,
+{
+    use http::header::{CACHE_CONTROL, HeaderValue};
+
+    use crate::manifest::{HOUR, IMMUTABLE};
+
+    let cache = HeaderValue::from_static(if is_hashed { IMMUTABLE } else { HOUR });
+    let answer = file.call(request);
+    Box::pin(async move {
+        let Ok(mut response) = answer.await;
+        if response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED {
+            response.headers_mut().insert(CACHE_CONTROL, cache);
+        }
+        Ok(response.map(|body| body.boxed_unsync()))
+    })
 }
 
 fn not_found() -> Response<Body> {
@@ -242,7 +234,10 @@ fn not_found() -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
+    use http::header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_RANGE, CONTENT_TYPE, RANGE};
+
     use super::*;
+    use crate::manifest::{self, HOUR, IMMUTABLE, Manifest};
 
     fn published(files: &[(&str, &str)], names: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -328,7 +323,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CACHE_CONTROL], IMMUTABLE);
         assert_eq!(
-            response.headers()[http::header::CONTENT_TYPE],
+            response.headers()[CONTENT_TYPE],
             "text/css",
             "the type follows the extension"
         );
@@ -359,5 +354,65 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    const EMBEDDED: &[Embedded] = &[
+        Embedded {
+            name: "robots.txt",
+            published: "robots.txt",
+            bytes: Some(b"User-agent: *"),
+        },
+        Embedded {
+            name: "style.css",
+            published: "style.1a2b3c4d.css",
+            bytes: Some(b"body{}"),
+        },
+        Embedded {
+            name: "video.mp4",
+            published: "video.1a2b3c4d.mp4",
+            bytes: None,
+        },
+    ];
+
+    #[tokio::test]
+    async fn what_the_program_carries_is_served_as_from_a_directory() {
+        let assets = Assets::load(Some(EMBEDDED)).expect("they are built in");
+        assert_eq!(assets.href("style.css"), "/style.1a2b3c4d.css");
+        assert_eq!(assets.dir(), None);
+
+        let response = get(&assets, "/style.1a2b3c4d.css").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CACHE_CONTROL], IMMUTABLE);
+        assert_eq!(response.headers()[CONTENT_TYPE], "text/css");
+        assert_eq!(response.headers()[ACCEPT_RANGES], "bytes");
+        let body = response.into_body().collect().await.expect("the body");
+        assert_eq!(body.to_bytes(), "body{}");
+
+        let response = get(&assets, "/robots.txt").await;
+        assert_eq!(response.headers()[CACHE_CONTROL], HOUR);
+        for path in ["/style.css", "/", "/video.1a2b3c4d.mp4"] {
+            let status = get(&assets, path).await.status();
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn part_of_what_the_program_carries_can_be_asked_for() {
+        let assets = Assets::load(Some(EMBEDDED)).expect("they are built in");
+        let request = Request::get("/style.1a2b3c4d.css").header(RANGE, "bytes=4-5");
+        let request = request.body(()).expect("a request");
+        let Ok(response) = assets.service().call(request).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[CONTENT_RANGE], "bytes 4-5/6");
+        let body = response.into_body().collect().await.expect("the body");
+        assert_eq!(body.to_bytes(), "{}");
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "no asset `missing.css`. Available: robots.txt, style.css, video.mp4"
+    )]
+    fn href_lists_what_the_program_carries() {
+        Assets(Arc::new(Source::Embedded(EMBEDDED))).href("missing.css");
     }
 }

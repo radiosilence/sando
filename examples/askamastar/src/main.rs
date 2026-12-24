@@ -94,7 +94,7 @@ async fn remove(State(app): State<App>, back: Back, Remove { id }: Remove) -> Re
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let app = App {
-        assets: Assets::from_env()?,
+        assets: Assets::load(EMBEDDED)?,
         items: Items::default(),
     };
     // The streams of open pages end with the app, which would otherwise wait

@@ -1,6 +1,6 @@
 # sandō
 
-A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, crawls it into `dist/`, and during development (`sdo dev`, issue #12) brings each change into the open pages in place. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
+A toolchain for server-rendered Rust sites built with askama. It ships two crates at one version: `sando`, an optional library (typed configuration from `Sando.toml` through a build script, and `listener()`), and `sando-cli`, the `sdo` binary that validates the configuration, publishes the assets, builds the app, runs it, makes what is deployed (pages, one binary or a Cloudflare Worker), and during development (`sdo dev`, issue #12) brings each change into the open pages in place. The first consumer is radiosilence/blit. The design and the staged plan are issue #1; read it before changing the contract or the configuration.
 
 The project follows the kōan standard (radiosilence/koan, `STANDARD.md`).
 
@@ -41,7 +41,10 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **A version releases only with its `CHANGELOG.md` section**, so `0.0.0` never does.
 - **An asset's published name is blit's scheme**: `name.<first 4 bytes of SHA-256, hex>.ext`, taken after its own references are rewritten. blit's `dist/` stays byte-identical across its switch to sandō because of it.
 - **Steps write to the staging directory, the app reads the published one**, so a step run again never sees published files.
-- **The crawl writes only what answered 200**, follows no redirect, and clears `dist/` first.
+- **The crawl writes only what answered 200**, and the page for what is not there, which answered 404. It follows no redirect. `sdo build` clears `dist/` first.
+- **A program carries its assets only when `sdo build` compiles it to be deployed**, by `SANDO_EMBED`, a variable between `sdo` and `sando::build` alone. In any other build `EMBEDDED` is `None` and the app reads `SANDO_ASSETS`, so `sdo dev` republishes an asset without compiling anything.
+- **`_headers` gives no path a header it did not answer with, nor one twice.** Cloudflare joins what two rules set, so a rule for a directory is written only where every path in it has the same value.
+- **`sando` compiles for `wasm32-unknown-unknown`** with every feature an app uses as it runs. What needs a socket or a file system is absent there.
 - **`sdo build` stops the app with SIGINT**, then SIGTERM, then SIGKILL, ten seconds apart: SIGTERM is a request to drain, which the standard answers by serving on for an ingress, and a finished crawl needs none of that.
 - **`sdo` is Unix-only**, for its signal handling; no Windows build is released.
 - **`sdo dev` swaps instances blue/green.** A new instance starts on a fresh port beside the running one, and the proxy switches only once it is ready; a failed build or start leaves the old one serving. `[dev].overlap = false` is for an app that cannot run beside itself: the old one stops first, and the proxy holds requests until the new one is ready or has failed.
@@ -57,9 +60,9 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - `crates/sando/src/config/`: discovery, the schema, validation (`mod.rs`), placeholders and entries (`pattern.rs`), locales, catalogues and CLDR names (`i18n.rs`), tests (`tests.rs`).
 - `crates/sando/src/build.rs`: `configure()` and the generated source.
 - `crates/sando/src/listener.rs`: `listener()`.
-- `crates/sando/src/assets.rs`: `Assets` and its service; `manifest.rs`: the manifest's name and shape.
+- `crates/sando/src/assets.rs`: `Assets` and its service, over `assets/directory.rs` (what `sdo` published) and `assets/memory.rs` (what the program carries); `manifest.rs`: the manifest's name and shape, and how each name is cached.
 - `crates/sando/src/pipeline/`: hashing and publishing (`mod.rs`), finding references in CSS and JSON (`rewrite.rs`), tests (`tests.rs`).
-- `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging, steps, publishing), `app.rs` (cargo build, launch, readiness, signals), `crawl.rs` (`sdo build`'s crawl).
+- `crates/sando-cli/src/`: `main.rs` (commands), `assets.rs` (staging, steps, publishing), `app.rs` (cargo build, launch, readiness, signals), `build.rs` (what `sdo build` makes), `crawl.rs` (its crawl), `headers.rs` (`_headers`).
 - `crates/sando-cli/src/dev/`: `sdo dev`. `mod.rs` (the session: sorting changes, builds, swaps, steps), `proxy.rs` (forwarding, injection, the event stream), `instance.rs` (one running app), `cargo.rs` (the debug build and its diagnostics), `watch.rs` (watching what git does not ignore), `literal.rs` (literal template edits), `page.rs` (the HTML it writes), `client.js` (the browser side) and `idiomorph.js` (vendored, 0BSD).
 - `crates/sando-cli/tests/dev.rs`, `serve.rs` and `build.rs`: `sdo dev`, `sdo serve` and `sdo build`, end to end; `dev.rs` copies the example into a package of its own to edit it. An app `sdo` does not build is `tests/stub`: the test binary run again by `[app].command` as a static file server that can ignore a signal, record the one that stopped it, or quit after one request, so the tests need no other language installed. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
 - `tasks/`: the mise tasks sites include from git (`dev`, `serve`, `build`), each only a call to `sdo`. This repository's own tasks are in `mise-tasks/`.

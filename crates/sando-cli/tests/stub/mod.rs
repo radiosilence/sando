@@ -8,10 +8,26 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use signal_hook::consts::{SIGINT, SIGTERM};
 
 const SIGNALS: [(&str, i32); 2] = [("SIGINT", SIGINT), ("SIGTERM", SIGTERM)];
+
+/// An address for a program the test starts. Its port is below those the
+/// kernel gives out by itself, or a connection another test makes could take
+/// it before the program does.
+pub fn free_addr() -> SocketAddr {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let first = 20_000 + (std::process::id() % 500) as u16 * 20;
+    loop {
+        let port = first + NEXT.fetch_add(1, Ordering::Relaxed);
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if TcpListener::bind(addr).is_ok() {
+            return addr;
+        }
+    }
+}
 
 /// How the stand-in behaves.
 #[derive(Default)]
@@ -27,6 +43,8 @@ pub struct Stub<'a> {
     pub once: bool,
     /// An address it holds beside its own, so that a second one cannot start.
     pub hold: Option<SocketAddr>,
+    /// A header of every answer.
+    pub header: &'a str,
 }
 
 impl Stub<'_> {
@@ -34,12 +52,13 @@ impl Stub<'_> {
     pub fn command(&self) -> String {
         let exe = std::env::current_exe().expect("the test binary's path");
         format!(
-            "STUB_DIR='{}' STUB_RECORD='{}' STUB_IGNORE='{}' STUB_ONCE='{}' STUB_HOLD='{}' exec '{}' stub::app --exact --ignored --quiet",
+            "STUB_DIR='{}' STUB_RECORD='{}' STUB_IGNORE='{}' STUB_ONCE='{}' STUB_HOLD='{}' STUB_HEADER='{}' exec '{}' stub::app --exact --ignored --quiet",
             self.dir,
             self.record.join(","),
             self.ignore.join(","),
             if self.once { "1" } else { "" },
             self.hold.map(|addr| addr.to_string()).unwrap_or_default(),
+            self.header,
             exe.display(),
         )
     }
@@ -103,7 +122,8 @@ fn app() {
 
 /// Answers one request as most static file servers do: a file, typed by its
 /// extension; a directory's `index.html`; a redirect for a directory asked
-/// for without its slash; 404 for anything else.
+/// for without its slash; 404 for anything else, with its `404.html` if it
+/// has one.
 fn answer(stream: &TcpStream, dir: &Path) {
     let mut reader = BufReader::new(stream);
     let mut request = String::new();
@@ -134,12 +154,23 @@ fn answer(stream: &TcpStream, dir: &Path) {
         }
         match std::fs::read(&path) {
             Ok(body) => ("200 OK", format!("Content-Type: {}\r\n", kind(&path)), body),
-            Err(_) => ("404 Not Found", String::new(), b"Not Found".to_vec()),
+            Err(_) => match std::fs::read(dir.join("404.html")) {
+                Ok(body) => (
+                    "404 Not Found",
+                    "Content-Type: text/html\r\n".to_owned(),
+                    body,
+                ),
+                Err(_) => ("404 Not Found", String::new(), b"Not Found".to_vec()),
+            },
         }
+    };
+    let every = match std::env::var("STUB_HEADER") {
+        Ok(every) if !every.is_empty() => format!("{every}\r\n"),
+        _ => String::new(),
     };
     let mut out = stream;
     let head = format!(
-        "HTTP/1.1 {status}\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\n{header}{every}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = out.write_all(head.as_bytes());

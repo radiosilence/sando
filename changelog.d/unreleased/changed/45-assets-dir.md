@@ -1,0 +1,1 @@
+- **`sando::Assets::dir` returns an `Option`,** since assets built into the program are in no directory.

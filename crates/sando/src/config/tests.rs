@@ -474,3 +474,36 @@ fn a_step_declares_what_it_reads_with_a_dev_or_watch_command() {
     let error = load(dir.path()).expect_err("`on` with only a build command is refused");
     assert!(error.contains("steps[0].on"), "{error}");
 }
+
+#[test]
+fn the_page_for_what_is_not_there_is_expanded_as_an_entry_is() {
+    let text = format!("{I18N}not_found = \"/{{locale}}/404\"\nheaders = true\n");
+    let dir = site(&text, &["en-GB", "de-DE", "ar-EG"]);
+    let project = load(dir.path()).expect("the configuration loads");
+    assert_eq!(project.not_found, ["/404", "/de-DE/404", "/ar-EG/404"]);
+
+    let dir = site(
+        "[app]\npackage = \"hello\"\n\n[prerender]\nnot_found = \"404\"\n",
+        &[],
+    );
+    let error = load(dir.path()).expect_err("not a path");
+    assert!(error.contains("prerender.not_found: \"404\""), "{error}");
+}
+
+#[test]
+fn only_what_cargo_builds_carries_its_assets() {
+    let build = |app: &str, kind: &str| {
+        let dir = site(&format!("[app]\n{app}\n\n[build]\nas = \"{kind}\"\n"), &[]);
+        load(dir.path()).map(|project| project.config.build.kind)
+    };
+    let package = "package = \"hello\"";
+    assert_eq!(build(package, "binary"), Ok(BuildAs::Binary));
+    assert_eq!(build(package, "worker"), Ok(BuildAs::Worker));
+    let command = "command = \"./server\"";
+    assert_eq!(build(command, "pages"), Ok(BuildAs::Pages));
+    let error = build(command, "binary").expect_err("nothing for the assets to be built into");
+    assert!(
+        error.contains("build.as") && error.contains("app.package"),
+        "{error}"
+    );
+}

@@ -34,7 +34,7 @@ fn index(locale: &'static Locale, assets: &Assets) -> Html<String> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let assets = Assets::from_env()?;
+    let assets = Assets::load(EMBEDDED)?;
 
     let mut app = Router::new().route("/healthz", get(|| async { "ok" }));
     for locale in LOCALES {

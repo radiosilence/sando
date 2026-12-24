@@ -58,7 +58,7 @@ struct Target {
 pub fn build(project: &Project) -> anyhow::Result<Program> {
     match &project.launch {
         Launch::Cargo { package, bin, args } => {
-            let binary = cargo_build(&project.root, package, bin.as_deref())?;
+            let binary = cargo_build(&project.root, package, bin.as_deref(), None)?;
             Ok(Program::Binary(binary, args.clone()))
         }
         Launch::Command { command, build } => {
@@ -79,10 +79,20 @@ pub fn build(project: &Project) -> anyhow::Result<Program> {
     }
 }
 
+fn cargo() -> Command {
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+}
+
 /// `cargo build --release` for the package, reading the binary's path from
-/// cargo's messages rather than guessing at the target directory.
-fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<PathBuf> {
-    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+/// cargo's messages rather than guessing at the target directory. The binary
+/// carries the assets published in `embed`.
+pub fn cargo_build(
+    root: &Path,
+    package: &str,
+    bin: Option<&str>,
+    embed: Option<&Path>,
+) -> anyhow::Result<PathBuf> {
+    let mut command = cargo();
     command
         .args([
             "build",
@@ -95,6 +105,9 @@ fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<
         .stdout(Stdio::piped());
     if let Some(bin) = bin {
         command.args(["--bin", bin]);
+    }
+    if let Some(published) = embed {
+        command.env(sando::manifest::EMBED, published);
     }
     let mut child = command.spawn().context("starting cargo")?;
     let stdout = child.stdout.take().context("cargo's stdout")?;
@@ -120,6 +133,36 @@ fn cargo_build(root: &Path, package: &str, bin: Option<&str>) -> anyhow::Result<
         bail!("cargo build failed ({status})");
     }
     one_binary(binaries, package)
+}
+
+/// The directory of the package `name`, in the workspace `root` is in.
+pub fn package_dir(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        packages: Vec<Package>,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        name: String,
+        manifest_path: PathBuf,
+    }
+    let output = cargo()
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(root)
+        .stderr(Stdio::inherit())
+        .output()
+        .context("running cargo metadata")?;
+    if !output.status.success() {
+        bail!("cargo metadata failed ({})", output.status);
+    }
+    let metadata: Metadata =
+        serde_json::from_slice(&output.stdout).context("reading cargo metadata")?;
+    metadata
+        .packages
+        .iter()
+        .find(|package| package.name == name)
+        .and_then(|package| Some(package.manifest_path.parent()?.to_owned()))
+        .with_context(|| format!("cargo metadata lists no package {name}"))
 }
 
 /// The one binary cargo built, of those it named (name, path).

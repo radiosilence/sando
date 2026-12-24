@@ -1,0 +1,1 @@
+- **`[prerender].not_found` writes a `404.html`** from the page the app answers with for an address it does not have, one for each locale if the path names `{locale}`.

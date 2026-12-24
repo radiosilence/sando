@@ -1,0 +1,1 @@
+- **`[prerender].headers` writes `_headers`,** so that Cloudflare or Netlify serves the pages and assets with the headers the app answered with.

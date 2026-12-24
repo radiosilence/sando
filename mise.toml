@@ -1,5 +1,5 @@
 [tools]
-rust = { version = "latest", components = "rustfmt,clippy" }
+rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
 hk = "2.18.0"
 # Lints .github/workflows (`mise run check`); shellcheck checks the `run:` scripts.
 actionlint = "1.7.12"

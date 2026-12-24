@@ -1,6 +1,6 @@
 # sandō
 
-A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` builds it, runs it, crawls it into a static `dist/`, and during development brings every change into the open page in place. sandō adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` runs it, brings every change into the open page in place during development, and builds it to be deployed: crawled into static pages, as one binary, or as a Cloudflare Worker. sandō adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
 
 ## Why
 
@@ -29,7 +29,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 |---|---|
 | `sdo dev [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `--addr`, `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
-| `sdo build` | Publishes the assets, builds the app in release mode, runs it on a free loopback port and crawls it into `dist/` beside `Sando.toml`, then stops it with SIGINT (below). |
+| `sdo build [--as KIND]` | Publishes the assets, builds the app in release mode and makes what is deployed, in `dist/` beside `Sando.toml`: `pages`, by running it and crawling it (below), or a `binary` or a `worker` ([Deploying](#deploying)). `--as` is over `[build].as`. |
 | `sdo serve [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `--addr`, `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
 
@@ -74,7 +74,7 @@ Steps write sources and the app reads published names, so they are separate dire
 
 ## Prerendering
 
-`sdo build` crawls the running app over HTTP from `/` and every `[prerender].entries` path, so `dist/` is exactly what the deployed server answers, headers and middleware included. Everything in it comes from the crawl: `dist/` is cleared first.
+As `pages`, which it does unless told otherwise, `sdo build` crawls the running app over HTTP from `/` and every `[prerender].entries` path, so `dist/` is exactly what the deployed server answers, headers and middleware included. Everything in it comes from the crawl: `dist/` is cleared first.
 
 - **Links are followed** from HTML (`href`, `src`, `srcset`, `poster`, and a meta's `content`, which carries Open Graph URLs), stylesheets (`url()`, `@import`) and JSON responses such as a web manifest (strings that are paths, and relative `src` and `start_url`). Only the app's own paths are followed: root paths, relative paths and absolute URLs on `[site].origin`.
 - **An HTML response is a page**, written as `<path>/index.html`; anything else is written at its path. `/cv` and `/cv/` are one page, fetched as first found.
@@ -82,16 +82,45 @@ Steps write sources and the app reads published names, so they are separate dire
 - **`[prerender].skip`** lists path prefixes the crawl does not follow, for links only the running app can answer, such as a demo's endpoints.
 - **A page whose path names an HTML file**, such as `/privacy.html`, is written at that path, since a static host answers it with the file.
 - **Any status but 200 fails the build**, redirects included, since a static host would answer the path with a file. The crawl finishes first and lists each such path with the page that linked it. An entry is fetched like a link, so an entry that does not answer fails too.
-
+- **`[prerender].not_found`** is the exception: a path the app answers with its page for an address it does not have, and with 404. The page is written as `404.html`, which static hosts serve for whatever is not there, in that path's directory: `/{locale}/404` gives each locale its own.
+- **`[prerender].headers = true`** writes `_headers`, which has Cloudflare or Netlify answer with the headers the app did: a policy set by its middleware, and the year that `sando::Assets` allows a hashed name. Another host would serve the file as it is, so it is off unless asked for.
 - **The app is stopped with SIGINT** once the crawl is done. SIGTERM asks a service to drain, and one following the kōan standard serves on for several seconds while an ingress drops it, which a finished crawl has no use for; Ctrl-C skips that. An app still running ten seconds later gets SIGTERM, and ten seconds after that, SIGKILL.
 
 sandō cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
 
 ## Deploying
 
-A prerendered site is the files in `dist/`, which any static host serves. [nano-web](https://github.com/radiosilence/nano-web) serves them from memory, compressed ahead of time: an image `FROM ghcr.io/radiosilence/nano-web` with `dist/` copied into `/public`.
+`[build].as` in `Sando.toml` says what the site is deployed as, and `sdo build` makes that.
 
-A site that renders on request runs the app as `sdo serve` does: with `SANDO_ADDR`, or a socket passed by `LISTEN_FDS`, and with `SANDO_ASSETS` naming a copy of the assets `sdo build` published into `target/sando/public/`.
+**`pages`**, the default, is the files the crawl wrote, which any static host serves. [nano-web](https://github.com/radiosilence/nano-web) serves them from memory, compressed ahead of time: an image `FROM ghcr.io/radiosilence/nano-web` with `dist/` copied into `/public`. Cloudflare Workers serves them with no Worker script, and does not charge for the requests:
+
+```toml
+# wrangler.toml
+name = "site"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "dist"
+not_found_handling = "404-page"    # with [prerender].not_found
+```
+
+**`binary`** is the app as one file, `dist/<name>`, with its published assets inside. It needs `SANDO_ADDR`, or a socket passed by `LISTEN_FDS`, and nothing beside it. cargo compiles it for whatever `CARGO_BUILD_TARGET` or `.cargo/config.toml` names, so one for a `FROM scratch` image takes `CARGO_BUILD_TARGET=x86_64-unknown-linux-musl`.
+
+**`worker`** is the app as a Cloudflare Worker, compiled by [worker-build](https://crates.io/crates/worker-build) into `build/` in the app's package, and its published assets in `dist/`, with a `_headers` that caches them as `sando::Assets` does. Cloudflare serves the assets, and passes the Worker the rest:
+
+```toml
+# wrangler.toml
+name = "site"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "dist"
+```
+
+A Worker has no socket to bind, so its library has a `fetch` handler over the router, beside the `main.rs` that `sdo dev` runs. `sando` compiles for it, without `listener()`.
+
+The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)). An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
 
 ## Sando.toml
 
@@ -121,9 +150,14 @@ locales = ["en-GB", "de-DE", "ar-EG", "dv-MV"]
 name = "Divehi"
 place = "Maldives"
 
+[build]
+as = "pages"                     # what `sdo build` makes; or "binary" or "worker"
+
 [prerender]
 entries = ["/{locale}/", "/robots.txt"]
 skip = ["/stub/"]                # links the crawl does not follow
+not_found = "/{locale}/404"      # answers 404; its page is written as 404.html
+headers = true                   # write _headers, for Cloudflare or Netlify
 
 [[steps]]                        # `{assets}` and $SANDO_ASSETS are the staging directory
 name = "tailwind"
@@ -145,7 +179,7 @@ overlap = false                  # stop the running app before starting the next
 source = "content/cv.typ"
 ```
 
-- **Placeholders** are `{locale}`, in entries and catalogues, and `{assets}`, in steps, where it becomes the staging directory as one single-quoted shell word; steps also get it as `$SANDO_ASSETS`. Braces after `$`, as in a shell's `${out}`, are never placeholders, and other braces, such as `{}` or an awk program's `{print}`, are left alone. Two cases fail as likely mistakes: `{assets}` or `{locale}` where the key does not take it, and a name within two edits of one, such as `{asset}`.
+- **Placeholders** are `{locale}`, in entries, `not_found` and catalogues, and `{assets}`, in steps, where it becomes the staging directory as one single-quoted shell word; steps also get it as `$SANDO_ASSETS`. Braces after `$`, as in a shell's `${out}`, are never placeholders, and other braces, such as `{}` or an awk program's `{print}`, are left alone. Two cases fail as likely mistakes: `{assets}` or `{locale}` where the key does not take it, and a name within two edits of one, such as `{asset}`.
 - **Locale codes** must be canonical BCP 47 (`en-GB`, not `en_GB` or `en-gb`), since each is a URL segment and a file name.
 - **Catalogues** are checked against the locale list in both directions: a listed locale with no catalogue fails, and so does a catalogue whose locale is not listed. An entry beside the catalogues counts as one only when the pattern completed with its name is a file, so `messages.pot` or a README is not mistaken for a locale.
 - **Names and direction** come from CLDR through ICU4X: the language's name in itself, the region's name in the same language, and the script's direction. A locale whose name the compiled data lacks fails with the override it needs.
@@ -177,7 +211,7 @@ fn main() {
 `src/main.rs` then has the configuration as constants:
 
 ```rust
-sando::include_config!(); // ORIGIN, SOURCE, LOCALES, FUZZY, ENTRIES
+sando::include_config!(); // ORIGIN, SOURCE, LOCALES, FUZZY, ENTRIES, EMBEDDED
 
 for locale in LOCALES {
     router = router.route(&locale.url("/"), get(/* … */));
@@ -185,10 +219,10 @@ for locale in LOCALES {
 axum::serve(sando::listener().await?, router).await?;
 ```
 
-`sando::Assets` reads the manifest in `SANDO_ASSETS`. `href("style.css")` returns `/style.1a2b3c4d.css` and panics, listing the names it has, on a name it does not, since templates name assets as literals. `service()` is a tower service serving the published names: a hashed one with `public, max-age=31536000, immutable`, a fixed one for an hour, anything else 404.
+`sando::Assets::load(EMBEDDED)` is the assets built into the program, which only `sdo build --as binary` or `worker` does, and in any other build those in the directory `SANDO_ASSETS`. `href("style.css")` returns `/style.1a2b3c4d.css` and panics, listing the names it has, on a name it does not, since templates name assets as literals. `service()` is a tower service serving the published names: a hashed one with `public, max-age=31536000, immutable`, a fixed one for an hour, anything else 404.
 
 ```rust
-let assets = sando::Assets::from_env()?;
+let assets = sando::Assets::load(EMBEDDED)?;
 let stylesheet = assets.href("style.css");
 let app = router.fallback_service(assets.service());
 ```

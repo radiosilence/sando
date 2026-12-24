@@ -1,0 +1,1 @@
+- **`sdo build` makes one binary, or a Cloudflare Worker.** `[build].as`, or `--as`, is `pages`, `binary` or `worker`. A binary has its assets inside and needs nothing beside it; a Worker is compiled by worker-build, with its assets in `dist/` for Cloudflare to serve.
