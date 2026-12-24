@@ -248,7 +248,7 @@ fn signalled_site(record: &[&str], ignore: &[&str]) -> tempfile::TempDir {
         dir: "site",
         record,
         ignore,
-        once: false,
+        ..Stub::default()
     }
     .command();
     std::fs::write(

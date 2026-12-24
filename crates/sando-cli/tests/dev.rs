@@ -495,6 +495,8 @@ fn dev_stops_an_app_that_cannot_run_beside_itself_before_starting_the_next() {
         let mut codes = Vec::new();
         while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
             codes.push(get(addr, "/", &[]).0);
+            // Each request takes a port, and the system has only so many.
+            std::thread::sleep(Duration::from_millis(5));
         }
         codes
     });
