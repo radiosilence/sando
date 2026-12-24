@@ -542,17 +542,22 @@ fn dev_stops_an_app_that_cannot_run_beside_itself_before_starting_the_next() {
 #[test]
 fn dev_waits_for_what_a_crashed_app_left_before_starting_the_next() {
     // Something it started holds what only one can, and takes a second to go.
-    let left =
-        "(trap 'sleep 1; rmdir lock; exit' TERM; trap '' INT; while :; do sleep 0.1; done) &";
+    // Outside the site, where a change would have the app started again.
+    let held = tempfile::tempdir().expect("a temporary directory");
+    let (lock, pid) = (held.path().join("lock"), held.path().join("pid"));
+    let (lock, shown) = (lock.display(), pid.display());
+    let left = format!(
+        "(trap 'sleep 1; rmdir {lock}; exit' TERM; trap '' INT; while :; do sleep 0.1; done) &"
+    );
     let app = Stub {
         dir: "pages",
         ..Stub::default()
     };
     let app = Alone::start(&format!(
-        "mkdir lock || exit 1; {left} echo $$ > pid; {}",
+        "mkdir {lock} || exit 1; {left} echo $$ > {shown}; {}",
         app.command()
     ));
-    let pid = std::fs::read_to_string(app.dir.path().join("pid")).expect("its pid");
+    let pid = std::fs::read_to_string(&pid).expect("its pid");
     let killed = Command::new("kill").args(["-9", pid.trim()]).status();
     assert!(killed.expect("running kill").success());
     line(&app.lines, "The app exited", CHANGE_TIMEOUT);
