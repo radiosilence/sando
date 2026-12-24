@@ -96,7 +96,7 @@ pub fn spawn(
         let mut warned = false;
         while let Some(first) = events.recv().await {
             let mut paths = BTreeSet::new();
-            if !collect(first, &watched, &mut paths, &mut warned) {
+            if !collect(first, &watched, &seen, &mut paths, &mut warned) {
                 continue;
             }
             let deadline = Instant::now() + LONGEST;
@@ -107,7 +107,7 @@ pub fn spawn(
                 && let Ok(Some(event)) =
                     tokio::time::timeout_at(quiet.min(deadline), events.recv()).await
             {
-                if collect(event, &watched, &mut paths, &mut warned) {
+                if collect(event, &watched, &seen, &mut paths, &mut warned) {
                     quiet = Instant::now() + QUIET;
                 }
             }
@@ -180,13 +180,28 @@ fn add(
 
 /// Adds the paths of `event` that are one of the directories `watched` or are
 /// in one, and returns whether there were any.
+///
+/// When the system says that it dropped events, any file `seen` may have
+/// changed and any directory have a new one, so all of them are added: those
+/// below the path it names, which may be above a tree, or every one if it names
+/// none, as inotify does.
 fn collect(
     event: notify::Result<notify::Event>,
     watched: &HashSet<PathBuf>,
+    seen: &HashSet<PathBuf>,
     paths: &mut BTreeSet<PathBuf>,
     warned: &mut bool,
 ) -> bool {
     match event {
+        Ok(event) if event.need_rescan() => {
+            let below = |path: &&PathBuf| {
+                event.paths.is_empty() || event.paths.iter().any(|top| path.starts_with(top))
+            };
+            let mut found = watched.iter().chain(seen).filter(below).cloned().peekable();
+            let any = found.peek().is_some();
+            paths.extend(found);
+            any
+        }
         Ok(event) if !matches!(event.kind, EventKind::Access(_)) => {
             let near = |path: &PathBuf| {
                 watched.contains(path) || path.parent().is_some_and(|dir| watched.contains(dir))
@@ -479,6 +494,32 @@ mod tests {
             !changed.iter().any(|path| path.starts_with(&busy)),
             "{changed:?}"
         );
+    }
+
+    #[test]
+    fn events_that_were_dropped_may_have_been_about_anything() {
+        let [site, src, file, other] =
+            ["/w/site", "/w/site/src", "/w/site/src/main.rs", "/other"].map(PathBuf::from);
+        let watched = HashSet::from([site.clone(), src.clone(), other.clone()]);
+        let seen = HashSet::from([file.clone()]);
+        let added = |tops: &[&str]| {
+            let dropped =
+                notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+            let dropped = tops
+                .iter()
+                .fold(dropped, |event, top| event.add_path(top.into()));
+            let mut paths = BTreeSet::new();
+            let any = collect(Ok(dropped), &watched, &seen, &mut paths, &mut false);
+            assert_eq!(any, !paths.is_empty());
+            paths
+        };
+        assert_eq!(added(&["/w/site/src"]), [src.clone(), file.clone()].into());
+        assert_eq!(
+            added(&["/w"]),
+            [site.clone(), src.clone(), file.clone()].into()
+        );
+        assert_eq!(added(&[]), [site, src, file, other].into());
+        assert!(added(&["/elsewhere"]).is_empty());
     }
 
     #[tokio::test]
