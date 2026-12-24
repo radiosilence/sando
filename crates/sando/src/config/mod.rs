@@ -67,6 +67,8 @@ pub struct Config {
     pub assets: Option<Assets>,
     pub i18n: Option<I18n>,
     #[serde(default)]
+    pub build: Build,
+    #[serde(default)]
     pub prerender: Prerender,
     #[serde(default)]
     pub steps: Vec<Step>,
@@ -162,6 +164,42 @@ pub struct Override {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Build {
+    /// What `sdo build` makes of the site, unless `--as` says otherwise.
+    #[serde(default, rename = "as")]
+    pub kind: BuildAs,
+}
+
+/// What a site is deployed as.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildAs {
+    /// Every page and asset as a file, for a static host.
+    #[default]
+    Pages,
+    /// The app as one file, with its assets inside.
+    Binary,
+    /// The app as a Cloudflare Worker, and its assets for Cloudflare to serve.
+    Worker,
+}
+
+impl BuildAs {
+    /// Why an app that is run by `launch` cannot be built as this, if it
+    /// cannot: what carries its own assets is compiled by cargo.
+    pub fn check(self, launch: &Launch) -> Result<(), String> {
+        let what = match (self, launch) {
+            (Self::Pages, _) | (_, Launch::Cargo { .. }) => return Ok(()),
+            (Self::Binary, _) => "binary",
+            (Self::Worker, _) => "worker",
+        };
+        Err(format!(
+            "build.as: \"{what}\" is for an app that cargo builds, which `app.package` names"
+        ))
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Prerender {
     /// Paths the crawl starts from besides `/`, with `{locale}` expanded over
     /// `[i18n].locales`.
@@ -172,6 +210,15 @@ pub struct Prerender {
     /// demo's endpoints that only the running app serves.
     #[serde(default)]
     pub skip: Vec<String>,
+    /// A path the app answers with its page for an address it does not have,
+    /// and status 404. The page is written as `404.html` in that path's
+    /// directory, where static hosts look for it. `{locale}` is expanded as
+    /// in `entries`.
+    pub not_found: Option<String>,
+    /// Whether to write `_headers`, which has a static host answer with the
+    /// headers the app answered with. Cloudflare and Netlify read it.
+    #[serde(default)]
+    pub headers: bool,
 }
 
 /// An external tool the asset pipeline runs. `{assets}` in a command is the
@@ -261,6 +308,8 @@ pub struct Project {
     pub locales: Vec<ResolvedLocale>,
     /// `[prerender].entries` with `{locale}` expanded.
     pub entries: Vec<String>,
+    /// `[prerender].not_found` with `{locale}` expanded, empty without it.
+    pub not_found: Vec<String>,
 }
 
 impl Project {
@@ -290,6 +339,7 @@ impl Project {
             None => Vec::new(),
         };
         let entries = pattern::entries(&config, &locales).map_err(invalid)?;
+        let not_found = pattern::not_found(&config, &locales).map_err(invalid)?;
         Ok(Self {
             root,
             file: file.to_owned(),
@@ -297,6 +347,7 @@ impl Project {
             launch,
             locales,
             entries,
+            not_found,
         })
     }
 
@@ -465,6 +516,7 @@ fn check(config: &Config, root: &Path) -> Result<Launch, String> {
             );
         }
     };
+    config.build.kind.check(&launch)?;
     if !app.ready.starts_with('/') {
         return Err(format!(
             "app.ready: {:?} is not a path starting with /",

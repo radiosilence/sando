@@ -1,0 +1,1 @@
+- **An app reads assets built into it.** `sando::Assets::load(EMBEDDED)` has those `sdo build` compiled in, and in any other build those in `SANDO_ASSETS`. `sando` compiles for `wasm32-unknown-unknown`.

@@ -10,12 +10,17 @@
 //!   field that does not exist then fails to compile.
 //! - [`listener`] (feature `listener`, on by default) binds where `sdo` says.
 //! - [`Assets`] (feature `assets`) gives templates the published name of
-//!   each asset and serves them.
+//!   each asset and serves them, from the directory `sdo` published or from
+//!   the program itself.
 //! - [`pipeline`] (feature `pipeline`) is the hashing and rewriting `sdo`
 //!   publishes assets with.
 //!
 //! The types below are what the generated constants are made of. They carry
 //! no dependencies, so an app pays for nothing it does not call.
+//!
+//! The crate compiles for `wasm32-unknown-unknown`, as Cloudflare Workers
+//! runs. There is no socket to bind and no directory to read there, so
+//! [`listener`] is absent, and [`Assets`] has only what is built in.
 
 #[cfg(feature = "assets")]
 mod assets;
@@ -23,17 +28,19 @@ mod assets;
 pub mod build;
 #[cfg(feature = "config")]
 pub mod config;
-#[cfg(feature = "listener")]
+#[cfg(all(feature = "listener", not(target_family = "wasm")))]
 mod listener;
-#[cfg(any(feature = "assets", feature = "pipeline"))]
+#[cfg(any(feature = "assets", feature = "build", feature = "pipeline"))]
 pub mod manifest;
 #[cfg(feature = "pipeline")]
 pub mod pipeline;
 
 #[cfg(feature = "assets")]
-pub use assets::{AssetService, Assets, AssetsError, Body as AssetBody, HOUR, IMMUTABLE};
+pub use assets::{AssetService, Assets, AssetsError, Body as AssetBody};
+#[cfg(feature = "assets")]
+pub use manifest::{HOUR, IMMUTABLE};
 
-#[cfg(feature = "listener")]
+#[cfg(all(feature = "listener", not(target_family = "wasm")))]
 pub use listener::{ListenerError, listener};
 
 /// One of the site's locales, as `[i18n]` lists it, with its names from CLDR
@@ -103,11 +110,27 @@ pub enum Fuzzy {
     Serve,
 }
 
+/// An asset the program carries, as `EMBEDDED` lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Embedded {
+    /// The source name, as a template gives it to `Assets::href`:
+    /// `style.css`.
+    pub name: &'static str,
+    /// The name it is published under: `style.1a2b3c4d.css`.
+    pub published: &'static str,
+    /// The file, or `None` where something in front of the program serves it,
+    /// as Cloudflare does for a Worker.
+    pub bytes: Option<&'static [u8]>,
+}
+
 /// Includes the constants [`build::configure`] wrote from `Sando.toml`.
 ///
 /// Always:
 ///
 /// - `ENTRIES: &[&str]`, `[prerender].entries` with `{locale}` expanded.
+/// - `EMBEDDED: Option<&[sando::Embedded]>`, the assets of a program that
+///   `sdo build` makes to be deployed, for `Assets::load`. `None` in any
+///   other build.
 ///
 /// When `Sando.toml` sets them, and absent otherwise, so code that needs one
 /// fails to compile against a configuration without it:

@@ -1285,6 +1285,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ignore",
+ "memchr",
  "mimalloc",
  "nix",
  "notify",

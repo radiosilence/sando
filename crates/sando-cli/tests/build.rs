@@ -2,24 +2,38 @@
 //! hashed names with their references rewritten, and every page and asset
 //! the crawl reaches is written to `dist/`. On sites whose app is the
 //! stand-in static file server in `stub`: which links the crawl follows, what
-//! fails it, and how the app is stopped afterwards.
+//! fails it, and how the app is stopped afterwards. As a binary, the example
+//! runs with nothing beside it.
 //!
 //! The example is built into a target directory of its own, as in
 //! `serve.rs`: the test's cargo holds the workspace's.
 
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 mod stub;
 
-use stub::Stub;
+use stub::{Stub, free_addr};
 
 use sando::pipeline::hashed_name;
 
+/// Held while a test builds the example where it is: a build stages into
+/// `target/sando/` and empties `dist/`, both beside `Sando.toml`.
+static EXAMPLE: Mutex<()> = Mutex::new(());
+
 fn sdo_build(site: &Path) -> Output {
+    sdo_build_as(site, &[])
+}
+
+fn sdo_build_as(site: &Path, args: &[&str]) -> Output {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new(env!("CARGO_BIN_EXE_sdo"))
         .arg("build")
+        .args(args)
         .current_dir(site)
         .env("CARGO_TARGET_DIR", workspace.join("target/e2e"))
         .output()
@@ -45,6 +59,7 @@ fn attribute<'a>(html: &'a str, attribute: &str, prefix: &str) -> &'a str {
 
 #[test]
 fn build_crawls_the_example_into_dist_with_hashed_assets() {
+    let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
     let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
     let output = sdo_build(&site);
     assert!(
@@ -97,9 +112,15 @@ fn build_crawls_the_example_into_dist_with_hashed_assets() {
 /// A site in a temporary directory whose app is the stand-in serving `files`
 /// (path, contents), with `config` added to its `Sando.toml`.
 fn static_site(config: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+    static_site_with("", config, files)
+}
+
+/// The same, with `header` in every answer.
+fn static_site_with(header: &str, config: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let command = Stub {
         dir: "site",
+        header,
         ..Stub::default()
     }
     .command();
@@ -287,4 +308,146 @@ fn an_app_that_ignores_sigint_is_stopped_with_sigterm() {
         output.status
     );
     assert_eq!(read(&site.path().join("signal")), "SIGTERM");
+}
+
+#[test]
+fn the_page_for_what_is_not_there_is_written_where_hosts_look_for_it() {
+    let files = [
+        ("index.html", "Home"),
+        ("404.html", r#"<img src="/lost.png">"#),
+        ("lost.png", "lost"),
+    ];
+    let config = "[prerender]\nnot_found = \"/nothing/here\"\n";
+    let site = static_site(config, &files);
+    let output = sdo_build(site.path());
+    assert!(
+        output.status.success(),
+        "sdo build succeeds: {}",
+        output.status
+    );
+    let dist = site.path().join("dist");
+    assert_eq!(
+        read(&dist.join("nothing/404.html")),
+        files[1].1,
+        "beside what was asked for, so a locale can have its own"
+    );
+    assert!(dist.join("lost.png").is_file(), "its links are followed");
+
+    let site = static_site("[prerender]\nnot_found = \"/index.html\"\n", &files);
+    let output = sdo_build(site.path());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "a page that is there is not it");
+    assert!(
+        stderr.contains("/index.html (200 OK), which has to answer 404"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_headers_the_app_answers_with_are_written_for_the_host() {
+    let files = [
+        ("index.html", r#"<a href="/about/">About</a>"#),
+        ("about/index.html", "About"),
+    ];
+    let header = "X-Content-Type-Options: nosniff";
+    let site = static_site_with(header, "[prerender]\nheaders = true\n", &files);
+    let output = sdo_build(site.path());
+    assert!(
+        output.status.success(),
+        "sdo build succeeds: {}",
+        output.status
+    );
+    assert_eq!(
+        read(&site.path().join("dist/_headers")),
+        "/*\n  x-content-type-options: nosniff\n"
+    );
+
+    let site = static_site_with(header, "", &files);
+    assert!(sdo_build(site.path()).status.success());
+    assert!(
+        !site.path().join("dist/_headers").exists(),
+        "a host that does not read it would serve it"
+    );
+}
+
+/// Kills the program when the test ends, however it ends.
+struct Guard(Child);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+/// What the program at `addr` answers `path` with, once it listens.
+fn get(addr: &str, path: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut stream = loop {
+        match TcpStream::connect(addr) {
+            Ok(stream) => break stream,
+            Err(error) if Instant::now() > deadline => panic!("connecting to {addr}: {error}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .expect("sending a request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("reading the response");
+    response
+}
+
+#[test]
+fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
+    let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
+    let output = sdo_build_as(&example, &["--as", "binary"]);
+    assert!(
+        output.status.success(),
+        "sdo build succeeds: {}",
+        output.status
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("Built dist/minimal (") && stdout.contains("with 3 assets inside"),
+        "{stdout}"
+    );
+
+    // Moved, so that nothing it reads can be found from where it was.
+    let elsewhere = tempfile::tempdir().expect("a temporary directory");
+    let binary = elsewhere.path().join("site");
+    std::fs::rename(example.join("dist/minimal"), &binary)
+        .or_else(|_| std::fs::copy(example.join("dist/minimal"), &binary).map(drop))
+        .expect("moving the binary");
+    let addr = free_addr().to_string();
+    let _running = Guard(
+        Command::new(&binary)
+            .current_dir(elsewhere.path())
+            .env_clear()
+            .env("SANDO_ADDR", &addr)
+            .spawn()
+            .expect("starting the binary"),
+    );
+
+    let page = get(&addr, "/");
+    let stylesheet = attribute(&page, "href", "/style.");
+    let css = get(&addr, stylesheet);
+    assert!(css.starts_with("HTTP/1.1 200 OK"), "{css}");
+    assert!(css.contains("content-type: text/css"), "{css}");
+    assert!(css.contains("immutable"), "{css}");
+    assert!(css.contains("url(/mark."), "{css}");
+}
+
+#[test]
+fn a_binary_is_for_an_app_that_cargo_builds() {
+    let site = static_site("", &[("index.html", "Home")]);
+    let output = sdo_build_as(site.path(), &["--as", "binary"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "there is nothing to compile");
+    assert!(stderr.contains("app.package"), "{stderr}");
 }

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 mod stub;
 
-use stub::Stub;
+use stub::{Stub, free_addr};
 
 /// A cold release build of the example and its dependencies, on a slow runner.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(900);
@@ -137,13 +137,6 @@ fn serve_builds_and_runs_the_example_until_sigterm() {
         TcpStream::connect(addr).is_err(),
         "the app stopped with sdo"
     );
-}
-
-/// A free port on loopback, found by binding and letting go.
-fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("finding a free port")
 }
 
 /// A site in a temporary directory whose app is the shell command `command`.

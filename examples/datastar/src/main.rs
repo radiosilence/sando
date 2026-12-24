@@ -135,7 +135,7 @@ async fn main() -> anyhow::Result<()> {
         sando::Fuzzy::Serve => askama_gettext::Fuzzy::Serve,
     };
     let app = App {
-        assets: Assets::from_env()?,
+        assets: Assets::load(EMBEDDED)?,
         catalogs: Arc::new(Catalogs::load(&locales, &codes, SOURCE, fuzzy)?),
         presses: Arc::default(),
     };

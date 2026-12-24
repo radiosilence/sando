@@ -16,3 +16,13 @@ pub const FILE: &str = "sando-manifest.json";
 /// Source path to published path, both relative to their directories and
 /// separated by `/`.
 pub type Manifest = BTreeMap<String, String>;
+
+/// How a published name that carries its hash is cached: its bytes never
+/// change.
+pub const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// How a fixed name is cached, since its bytes may change under it.
+pub const HOUR: &str = "public, max-age=3600";
+
+/// The variable by which `sdo build` names the published directory to the
+/// build script of a program that is to carry its assets.
+pub const EMBED: &str = "SANDO_EMBED";
