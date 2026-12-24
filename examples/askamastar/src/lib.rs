@@ -56,7 +56,7 @@ const HEADERS: [(HeaderName, &str); 4] = [
     (header::X_FRAME_OPTIONS, "DENY"),
 ];
 
-/// Gives a response [`HEADERS`].
+/// Gives a response what every one carries.
 pub async fn secure(mut response: Response) -> Response {
     for (name, value) in HEADERS {
         response
