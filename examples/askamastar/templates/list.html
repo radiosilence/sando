@@ -33,7 +33,7 @@
       {% endfor %}
     </ul>
     <form{{ Add::at().form() }}>
-      <input name="{{ Add::TITLE }}" aria-label="What to get" maxlength="100" required>
+      <input name="{{ Add::TITLE }}" aria-label="What to get" maxlength="{{ longest }}" required>
       <button>Add</button>
     </form>
   </body>

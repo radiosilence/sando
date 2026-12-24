@@ -67,4 +67,15 @@ async fn what_is_added_is_on_the_list() {
     let page = to_bytes(get(&site, "/").await.into_body(), usize::MAX).await;
     let page = String::from_utf8(page.expect("the page").to_vec()).expect("text");
     assert!(page.contains("Coffee"), "{page}");
+
+    for (length, status) in [
+        (101, StatusCode::UNPROCESSABLE_ENTITY),
+        (100_000, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let request = Request::post("/items")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(format!("title={}", "x".repeat(length)).into());
+        let refused = ask(&site, request.expect("a request")).await;
+        assert_eq!(refused.status(), status, "{length} characters");
+    }
 }

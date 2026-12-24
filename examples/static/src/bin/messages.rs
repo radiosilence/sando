@@ -3,7 +3,8 @@
 //! `Sando.toml`. A language is added there, with an empty catalogue that this
 //! then fills in.
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use askama_gettext::{Syntax, extract, merge};
@@ -12,9 +13,8 @@ use static_example::{LOCALES, SOURCE};
 
 fn main() -> anyhow::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files: Vec<_> = std::fs::read_dir(root.join("templates"))?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<_, _>>()?;
+    let mut files = Vec::new();
+    templates(&root.join("templates"), &mut files)?;
     files.sort();
 
     let mut messages = Vec::new();
@@ -47,6 +47,22 @@ fn main() -> anyhow::Result<()> {
         }
         if summary.untranslated > 0 && locale.code != SOURCE {
             println!("{}: {} untranslated", locale.code, summary.untranslated);
+        }
+    }
+    Ok(())
+}
+
+/// Every template in `dir`, and in the directories it holds.
+fn templates(dir: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            templates(&path, found)?;
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "html")
+        {
+            found.push(path);
         }
     }
     Ok(())

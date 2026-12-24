@@ -141,8 +141,8 @@ struct Layout {
     assets: Option<PathBuf>,
     staging: PathBuf,
     public: PathBuf,
-    /// The directories the app is built from or reads as it runs: the site's
-    /// own, its cargo package and the packages it depends on by path.
+    /// The directories the app is built from or reads as it runs: its cargo
+    /// package first, the packages that depends on by path, and the site's own.
     app: Vec<PathBuf>,
     /// Files outside those that the build reads.
     files: Vec<PathBuf>,
@@ -598,8 +598,9 @@ impl Session {
         // cargo's own lines are progress through the first build; after it,
         // sdo's say the same in one, and cargo's show only on a failure.
         let loud = self.current.is_none();
+        let package = self.layout.app.first().cloned();
         tokio::spawn(async move {
-            let result = cargo::build(&project, loud).await;
+            let result = cargo::build(&project, package.as_deref(), loud).await;
             let _ = jobs.send(Done::Built {
                 result,
                 snapshot,

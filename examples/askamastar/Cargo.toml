@@ -15,7 +15,7 @@ sando = { workspace = true, features = ["listener", "assets"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 tower = { version = "0.5.3", features = ["limit", "load-shed"] }
-tower-http = { workspace = true, features = ["catch-panic", "limit", "timeout"] }
+tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
 
 [dev-dependencies]
 sando = { workspace = true, features = ["pipeline"] }

@@ -92,15 +92,17 @@ pub fn cargo_build(
     bin: Option<&str>,
     embed: Option<&Path>,
 ) -> anyhow::Result<PathBuf> {
+    // By where it is: something it depends on can have the same name.
+    let manifest = package_dir(root, package)?.join("Cargo.toml");
     let mut command = cargo();
     command
         .args([
             "build",
             "--release",
             "--message-format=json-render-diagnostics",
-            "-p",
-            package,
+            "--manifest-path",
         ])
+        .arg(manifest)
         .current_dir(root)
         .stdout(Stdio::piped());
     if let Some(bin) = bin {

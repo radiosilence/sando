@@ -1,5 +1,8 @@
 //! The site as a browser asks for it, without a server.
 
+use std::io;
+use std::path::Path;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -14,10 +17,7 @@ use static_example::{LOCALES, Site, router};
 /// the directory is held. An empty stylesheet stands in for Tailwind's.
 fn site() -> (Router, TempDir) {
     let staging = tempfile::tempdir().expect("a directory");
-    for asset in std::fs::read_dir("assets").expect("the assets") {
-        let asset = asset.expect("an asset");
-        std::fs::copy(asset.path(), staging.path().join(asset.file_name())).expect("a copy");
-    }
+    copy(Path::new("assets"), staging.path()).expect("the assets copy");
     std::fs::write(staging.path().join("style.css"), "").expect("a stylesheet");
 
     let published = tempfile::tempdir().expect("a directory");
@@ -31,6 +31,20 @@ fn site() -> (Router, TempDir) {
         router(Site::load(assets).expect("the catalogues load")),
         published,
     )
+}
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir(&to)?;
+            copy(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 async fn get(site: &Router, path: &str) -> Response {

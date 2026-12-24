@@ -35,6 +35,8 @@ To add a language, list it in `Sando.toml`, make an empty `locales/<code>/messag
 ```sh
 docker run --rm -p 3000:3000 static-example
 ```
+
+nano-web answers with headers of its own, not those in `src/lib.rs`, so a Content-Security-Policy is for whatever stands in front of it to add. It says `Not Found` for an address that is not there, without the page in `404.html`.
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
 `mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. Cloudflare serves `404.html` for an address that is not there, and answers with the headers in `src/lib.rs`, which `sdo build` writes into `_headers`.
