@@ -1,0 +1,6 @@
+# The site as it is deployed: `mise run up`, then http://127.0.0.1:3000.
+services:
+  site:
+    image: ${IMAGE:-minimal-example}
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]

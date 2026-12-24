@@ -2,12 +2,12 @@
 # sdo-new: binary static
 rust = { version = "latest", components = "rustfmt,clippy" }
 # sdo-new: end
-# sdo-new: askamastar-workers
+# sdo-new: askamastar-workers minimal-workers
 rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
 # Compiles the Worker, for sdo build.
 "cargo:worker-build" = "0.9"
 # sdo-new: end
-# sdo-new: askamastar-container
+# sdo-new: askamastar-container minimal-container
 # The targets are the image's: Linux on either kind of machine.
 rust = { version = "latest", components = "rustfmt,clippy", targets = "aarch64-unknown-linux-musl,x86_64-unknown-linux-musl" }
 # sdo-new: end
@@ -16,14 +16,16 @@ rust = { version = "latest", components = "rustfmt,clippy", targets = "aarch64-u
 "github:radiosilence/sando" = { version = "SANDO_VERSION", minimum_release_age = "0" }
 # Formats the templates and checks them against the code.
 "github:radiosilence/askama-analyzer" = "latest"
-# sdo-new: static
+# sdo-new: static koan
 # The standalone build, which needs no Node. Pinned, since the stylesheet's name is
 # a hash of what it writes.
 "github:tailwindlabs/tailwindcss" = "4.3.5"
 # sdo-new: end
-# sdo-new: workers
-# Runs and uploads the site. It needs Node.
+# sdo-new: workers koan
 node = "24"
+# sdo-new: end
+# sdo-new: workers
+# Runs and uploads the site, on Node.
 "npm:wrangler" = "4"
 # sdo-new: end
 # sdo-new: redis
@@ -53,11 +55,16 @@ run = [
     "cargo fmt --check",
     "askama-analyzer fmt --check templates",
     "askama-analyzer check",
+    # sdo-new: koan
+    # Classes that are not in the kit's look.
+    "mise run kit",
+    "node styles/kit/kit-check.mjs templates src",
+    # sdo-new: end
     "cargo clippy --all-targets -- -D warnings",
-    # sdo-new: askamastar-workers
+    # sdo-new: askamastar-workers minimal-workers
     "cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings",
     # sdo-new: end
-    # sdo-new: memory workers static
+    # sdo-new: memory workers static minimal
     "cargo test",
     # sdo-new: end
     # sdo-new: redis
@@ -74,13 +81,24 @@ trap "kill $!" EXIT
 REDIS_URL=redis://127.0.0.1:6390/ cargo test
 """
 # sdo-new: end
+# sdo-new: koan
+
+[tasks.kit]
+description = "Link the kōan web kit's source, at the version in Cargo.lock, to styles/kit"
+run = '''
+manifest=$(cargo metadata --format-version 1 | node -p '
+  const { packages } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  packages.find((p) => p.name === "koan-kit-web").manifest_path')
+ln -sfn "$(dirname "$manifest")" styles/kit
+'''
+# sdo-new: end
 # sdo-new: static
 
 [tasks.messages]
 description = "Write the templates' messages into every catalogue"
 run = "cargo run --quiet --bin messages"
 # sdo-new: end
-# sdo-new: askamastar-container
+# sdo-new: askamastar-container minimal-container
 
 [tasks.image]
 description = "Build the site for Linux, and an image that is it alone"
@@ -89,7 +107,7 @@ env = { CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld", CARGO_TARGE
 run = """
 export CARGO_BUILD_TARGET=$(uname -m | sed s/arm64/aarch64/)-unknown-linux-musl
 sdo build
-docker build --file Dockerfile --tag askamastar-example dist
+docker build --file Dockerfile --tag SITE_NAME dist
 """
 
 [tasks.up]
@@ -100,7 +118,7 @@ run = ["mise run image", "docker compose up"]
 
 [tasks.image]
 description = "Build the site, and an image that serves it"
-run = ["sdo build", "docker build --file Dockerfile --tag static-example dist"]
+run = ["sdo build", "docker build --file Dockerfile --tag SITE_NAME dist"]
 # sdo-new: end
 # sdo-new: workers
 

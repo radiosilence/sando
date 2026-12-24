@@ -12,7 +12,7 @@ fn sdo() -> Command {
 #[test]
 fn a_reader_that_stops_early_is_not_an_error() {
     for args in [
-        &["-C", "examples/minimal", "check"][..],
+        &["-C", "examples/axum", "check"][..],
         &["completions", "zsh"],
     ] {
         let mut child = sdo()
@@ -39,7 +39,7 @@ fn a_reader_that_stops_early_is_not_an_error() {
 #[test]
 fn dir_runs_check_from_another_directory() {
     let output = sdo()
-        .args(["-C", "examples/minimal", "check"])
+        .args(["-C", "examples/axum", "check"])
         .output()
         .expect("running sdo");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -48,5 +48,8 @@ fn dir_runs_check_from_another_directory() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(stdout.contains("app: cargo package minimal"), "{stdout}");
+    assert!(
+        stdout.contains("app: cargo package axum-example"),
+        "{stdout}"
+    );
 }

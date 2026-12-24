@@ -60,7 +60,7 @@ fn attribute<'a>(html: &'a str, attribute: &str, prefix: &str) -> &'a str {
 #[test]
 fn build_crawls_the_example_into_dist_with_hashed_assets() {
     let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
-    let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
+    let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/axum");
     let output = sdo_build(&site);
     assert!(
         output.status.success(),
@@ -405,7 +405,7 @@ fn get(addr: &str, path: &str) -> String {
 #[test]
 fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
     let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/axum");
     let output = sdo_build_as(&example, &["--as", "binary"]);
     assert!(
         output.status.success(),
@@ -414,15 +414,15 @@ fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.starts_with("Built dist/minimal (") && stdout.contains("with 3 assets inside"),
+        stdout.starts_with("Built dist/axum-example (") && stdout.contains("with 3 assets inside"),
         "{stdout}"
     );
 
     // Moved, so that nothing it reads can be found from where it was.
     let elsewhere = tempfile::tempdir().expect("a temporary directory");
     let binary = elsewhere.path().join("site");
-    std::fs::rename(example.join("dist/minimal"), &binary)
-        .or_else(|_| std::fs::copy(example.join("dist/minimal"), &binary).map(drop))
+    std::fs::rename(example.join("dist/axum-example"), &binary)
+        .or_else(|_| std::fs::copy(example.join("dist/axum-example"), &binary).map(drop))
         .expect("moving the binary");
     let addr = free_addr().to_string();
     let _running = Guard(

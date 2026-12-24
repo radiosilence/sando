@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Build the examples but minimal with sdo build and check what the crawl wrote, as CI does"
+#MISE description="Build the examples but axum with sdo build and check what the crawl wrote, as CI does"
 #USAGE arg "[names]" var=#true
-# Builds each example but minimal, which the end-to-end tests build, with this
+# Builds each example but axum, which the end-to-end tests build, with this
 # checkout's sdo, and checks what the crawl wrote into its dist/: the page,
 # linking the stylesheet and the image by their hashed names; robots.txt under
-# its own name; and nothing of sdo dev's client. askamastar is built as a
-# binary, which mise-tasks/new runs.
+# its own name; and nothing of sdo dev's client. askamastar and minimal are
+# built as binaries, which mise-tasks/new runs.
 #
 # Each example's tools come from its own mise.toml, which mise installs first.
 # The repository's mise.toml is not read, so nothing else is installed; the
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- datastar static askamastar go flask hono
+[ $# -gt 0 ] || set -- datastar static askamastar minimal go flask hono
 cargo build --quiet --locked -p sando-cli
 sdo=$PWD/target/debug/sdo
 export MISE_CEILING_PATHS=$PWD/examples
@@ -24,7 +24,7 @@ export MISE_CEILING_PATHS=$PWD/examples
 # What the crawl should have written into the dist/ named.
 check() {
   local dist=$1 css mark
-  [ ! -x "$dist/askamastar-example" ] || return 0
+  [ ! -x "$dist/${2}-example" ] || return 0
   css=$(grep -o '/style\.[0-9a-f]\{8\}\.css' "$dist/index.html" | head -1) || {
     echo "index.html links no hashed stylesheet"
     return 1
@@ -48,7 +48,7 @@ for example in "$@"; do
   dir=examples/$example
   if ! (cd "$dir" && mise install --quiet && mise exec -- "$sdo" build); then
     failed="$failed $example"
-  elif ! problem=$(check "$dir/dist"); then
+  elif ! problem=$(check "$dir/dist" "$example"); then
     echo "$example: $problem" >&2
     failed="$failed $example"
   fi

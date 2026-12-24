@@ -1,6 +1,6 @@
 [workspace]
 # The other examples are written in other languages, with their own tools.
-members = ["crates/*", "examples/minimal", "examples/datastar", "examples/askamastar", "examples/static"]
+members = ["crates/*", "examples/axum", "examples/datastar", "examples/askamastar", "examples/minimal", "examples/static"]
 resolver = "3"
 
 [workspace.package]

@@ -1,6 +1,6 @@
 [package]
-name = "minimal"
-description = "The smallest site on sandō, which the end-to-end tests run"
+name = "minimal-example"
+description = "One page on axum and askama"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,9 +9,15 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 askama.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["query"] }
 sando = { workspace = true, features = ["listener", "assets"] }
+serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+sando = { workspace = true, features = ["pipeline"] }
+tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }
 
 [build-dependencies]
 sando = { workspace = true, features = ["build"] }

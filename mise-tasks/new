@@ -24,7 +24,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root=$PWD
-[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-container askamastar-workers static-files static-container static-workers
+[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-container askamastar-workers askamastar-koan minimal-binary minimal-container minimal-workers minimal-koan static-files static-container static-workers static-koan
 cargo build --quiet --locked -p sando-cli
 sdo=$root/target/debug/sdo
 export WRANGLER_SEND_METRICS=false
@@ -124,6 +124,18 @@ check_count() {
   [ "$after" -eq $((before + 5)) ] || fail "5 were bought and $((after - before)) counted"
 }
 
+# The page answers what its form asks, with its stylesheet and what else it has
+# been given to load.
+check_greeting() {
+  local page css also=${2:-}
+  page "$1" > /dev/null || fail "nothing answers on $1" || return 1
+  page=$(curl -fs --max-time 5 "$1/?name=Ada+%26") || fail "the form is not answered" || return 1
+  grep -q 'Hello, Ada &' <<< "$page" || fail "the page greets nobody" || return 1
+  css=$(grep -o '/style\.[0-9a-f]\{8\}\.css' <<< "$page" | head -1) || fail "no hashed stylesheet" || return 1
+  curl -fs --max-time 5 -o /dev/null "$1$css" || fail "the stylesheet is not there" || return 1
+  [ -z "$also" ] || curl -fs --max-time 5 -o /dev/null "$1/$also" || fail "$also is not there"
+}
+
 # Whether images are built here.
 images() {
   if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then return 1; fi
@@ -170,10 +182,41 @@ check() {
       compose down --volumes
       return $told
       ;;
-    askamastar-workers)
+    askamastar-workers | askamastar-koan)
       serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20351
       check_list http://127.0.0.1:20351 http://127.0.0.1:20351 &&
-        check_count http://127.0.0.1:20351 http://127.0.0.1:20351
+        check_count http://127.0.0.1:20351 http://127.0.0.1:20351 || return 1
+      [ "$1" != askamastar-koan ] ||
+        curl -fs --max-time 5 -o /dev/null http://127.0.0.1:20351/geist-mono.woff2 ||
+        fail "the kit's font is not there"
+      ;;
+    minimal-binary | minimal-koan)
+      serve_binary "$1" 20353
+      if [ "$1" = minimal-koan ]; then
+        check_greeting http://127.0.0.1:20353 geist-mono.woff2
+      else
+        check_greeting http://127.0.0.1:20353
+      fi
+      ;;
+    minimal-container)
+      images || return 0
+      mise run image > "$work/served.log" 2>&1 || fail "the image did not build" || return 1
+      local greeted=0
+      compose() { PORT=20354 docker compose --project-name sdo-new-minimal "$@" >> "$work/served.log" 2>&1; }
+      compose down
+      compose up --detach && check_greeting http://127.0.0.1:20354 || greeted=1
+      compose logs || true
+      compose down
+      return $greeted
+      ;;
+    minimal-workers)
+      serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20355
+      check_greeting http://127.0.0.1:20355
+      ;;
+    static-koan)
+      check_pages || return 1
+      [ -f dist/geist-mono.woff2 ] || fail "the kit's font was not published" || return 1
+      grep -q 'geist-mono.woff2?v=' dist/index.html || fail "index.html does not load the kit's font"
       ;;
     static-files) check_pages && grep -q -i content-security-policy dist/_headers ;;
     static-container)
@@ -196,6 +239,10 @@ for site in "$@"; do
   case $site in
     askamastar-redis) chosen=(--template askamastar --deploy binary --state redis) ;;
     askamastar-container) chosen+=(--state redis) ;;
+    # On Workers, where the kit also has to compile for wasm32.
+    askamastar-koan) chosen=(--template askamastar --deploy workers --look koan) ;;
+    minimal-koan) chosen=(--template minimal --deploy binary --look koan) ;;
+    static-koan) chosen=(--template static --deploy files --look koan) ;;
   esac
   "$sdo" new "$work/$site" "${chosen[@]}" --no-git
   cd "$work/$site"

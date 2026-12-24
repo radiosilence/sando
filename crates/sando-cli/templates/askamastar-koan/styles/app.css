@@ -1,0 +1,7 @@
+@import "tailwindcss" source(none);
+@source "../templates";
+@import "./kit/theme.css";
+
+/* For a colour of the site's own, set --brand here on :root, for dark and for
+ * light, each at least 4.5:1 on the kit's --surface. The kit's README names the
+ * rest. */

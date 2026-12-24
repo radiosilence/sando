@@ -1,0 +1,7 @@
+name = "minimal-example"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+
+# Served by Cloudflare, before the Worker is asked.
+[assets]
+directory = "dist"

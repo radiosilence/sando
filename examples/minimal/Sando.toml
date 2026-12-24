@@ -1,18 +1,16 @@
 [site]
+# Where the site is served, for the addresses that leave it.
 origin = "https://example.com"
 
 [app]
-package = "minimal"
+package = "minimal-example"
+bin = "minimal-example"
 ready = "/healthz"
 
 [assets]
 dir = "assets"
+# Asked for by name, so published without a hash.
 fixed = ["robots.txt"]
 
-[i18n]
-source = "en-GB"
-catalogues = "locales/{locale}/messages.po"
-locales = ["en-GB", "de-DE", "ar-EG"]
-
-[prerender]
-entries = ["/{locale}/", "/robots.txt"]
+[build]
+as = "binary"

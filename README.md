@@ -14,16 +14,18 @@ The design, the alternatives it rejects and the plan are in [#1](https://github.
 mise exec github:radiosilence/sando -- sdo new
 ```
 
-`sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag, so a script answers them all, and without a terminal it names the one that is missing:
+`sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag. Given a directory, a template and a deployment it asks nothing, and without a terminal it names the one that is missing:
 
 ```sh
 sdo new shop --template askamastar --deploy workers
 sdo new pages --template static --deploy files --locales en-GB,fr-FR
+sdo new kiosk --template minimal --deploy binary --look koan
 ```
 
 | Template | What it is | `--deploy` |
 |---|---|---|
 | `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`container`: an image of that file alone, and a `compose.yaml` that runs it<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
+| `minimal` | A server on axum and askama: one page with a form, to grow into anything | the same, but that on Workers it is a Worker alone, which keeps nothing |
 | `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web<br>`workers`: static assets on Cloudflare Workers |
 
 Where an application keeps its state follows from how it runs, since each open page has to be told of a change wherever it was made:
@@ -34,9 +36,11 @@ Where an application keeps its state follows from how it runs, since each open p
 | Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | the same with `--state redis` |
 | A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
 
-Either template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
+`--look koan` draws any of them with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its colours and type, in a stylesheet that Tailwind compiles from the crate's source, and in an application its controls. Without it a site has a short stylesheet of its own. With `--template minimal` it is the kit and nothing else, and with `askamastar` the two together.
 
-A template is an example in this repository, `examples/askamastar` or `examples/static`, which CI builds, and what `sdo new` writes from it is built and checked outside the repository by `mise run new`.
+Every template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
+
+A template is an example in this repository, `examples/askamastar`, `examples/minimal` or `examples/static`, which CI builds, and what `sdo new` writes from it is built and checked outside the repository by `mise run new`.
 
 ## The contract
 
@@ -47,7 +51,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
-An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and the two sites that `sdo new` starts from.
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and the three sites that `sdo new` starts from.
 
 When something already listens on the address, which would answer for the app, `sdo` offers the next free port on a terminal; anywhere else it stops, and the error names that port. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -264,20 +268,21 @@ let app = router.fallback_service(assets.service());
 
 A debug build reads the manifest again when it changes, which is what lets `sdo dev` publish a stylesheet under a new name without restarting the app.
 
-A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/minimal` is a whole site.
+A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/axum` is a whole site.
 
 Derivation runs only in the build script, and the display names it uses are ICU4X's unstable `icu_locale::names`, so sandō pins ICU4X exactly. A change there costs sandō a fix, never a running site a change.
 
 ## Other languages
 
-`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and the two that `sdo new` starts from. CI builds every one with `sdo build`:
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and the three that `sdo new` starts from. CI builds every one with `sdo build`:
 
 | Example | Stack | Under `sdo dev` |
 |---|---|---|
-| `minimal` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
-| `datastar` | Rust: axum, askama, askama-datastar and askama-gettext | as `minimal`, and a template edit is extracted into the catalogues, which the restarted app loads |
+| `axum` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
+| `datastar` | Rust: axum, askama, askama-datastar and askama-gettext | as `axum`, and a template edit is extracted into the catalogues, which the restarted app loads |
 | `static` | Rust: axum, askama, askama-gettext and Tailwind, a site to prerender | as `datastar`, and Tailwind rebuilds the stylesheet as a template uses a new class |
-| `askamastar` | Rust: axum and askamastar, a list whose open pages keep themselves up to date | as `minimal`, and each open page's stream goes on from the rebuilt app |
+| `askamastar` | Rust: axum and askamastar, a list whose open pages keep themselves up to date | as `axum`, and each open page's stream goes on from the rebuilt app |
+| `minimal` | Rust: axum and askama, one page in one language | as `axum` |
 | `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
 | `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
 | `hono` | TypeScript: Hono on Node, which runs the TypeScript as it is | a restart; the page is written in code, so nothing shows before it |
@@ -336,10 +341,10 @@ crates/sando/       the library: config (discovery, parsing, CLDR names), build 
                     listener, Assets, and the pipeline's hashing and rewriting
 crates/sando-cli/   the sdo binary; tests/ runs its commands end to end, and templates/ is what
                     sdo new writes, most of it links into examples/
-examples/minimal/   a site on sandō, which the end-to-end tests build, serve and crawl
+examples/axum/      a site on sandō, which the end-to-end tests build, serve and crawl
 examples/datastar/  the site with Datastar patches and gettext catalogues
-examples/askamastar/ an application on askamastar, and examples/static/ a site to prerender:
-                    the templates of sdo new
+examples/askamastar/ an application on askamastar, examples/minimal/ one page on axum, and
+                    examples/static/ a site to prerender: the templates of sdo new
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; mise run examples builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
@@ -348,7 +353,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `static`, `askamastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run new` makes a site for each template and deployment, and builds and checks it with its own tasks. `mise run browser` runs one on askamastar under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
+mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `static`, `askamastar`, `minimal`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `axum` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run new` makes a site for each template and deployment, and builds and checks it with its own tasks. `mise run browser` runs one on askamastar under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
 
 ## Releasing
 
