@@ -219,7 +219,7 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
         );
     }
     if project.config.prerender.headers {
-        crate::build::write(&dist.join(headers::FILE), headers.render()?.as_bytes())?;
+        crate::build::write(&dist.join(headers::FILE), headers.render("")?.as_bytes())?;
     }
     Ok(Summary {
         pages,
@@ -475,7 +475,7 @@ fn key(path: &str) -> String {
 }
 
 /// Where Cloudflare serves the file at `path`, if it takes `.html` off.
-fn without_html(path: &str) -> Option<String> {
+pub fn without_html(path: &str) -> Option<String> {
     match path.strip_suffix("/index.html") {
         Some(directory) => Some(format!("{directory}/")),
         None => path.strip_suffix(".html").map(str::to_owned),

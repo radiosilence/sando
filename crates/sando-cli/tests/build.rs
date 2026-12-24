@@ -451,3 +451,25 @@ fn a_binary_is_for_an_app_that_cargo_builds() {
     assert!(!output.status.success(), "there is nothing to compile");
     assert!(stderr.contains("app.package"), "{stderr}");
 }
+
+#[test]
+fn the_sites_package_is_built_whichever_its_workspace_builds_by_default() {
+    let site = tempfile::tempdir().expect("a temporary directory");
+    for (path, text) in [
+        ("Sando.toml", "[app]\npackage = \"site\"\n"),
+        (
+            "Cargo.toml",
+            "[package]\nname = \"site\"\n[workspace]\nmembers = [\"tool\"]\ndefault-members = [\"tool\"]\n",
+        ),
+        ("src/main.rs", "fn main() {}\n"),
+        ("tool/Cargo.toml", "[package]\nname = \"tool\"\n"),
+        ("tool/src/main.rs", "fn main() {}\n"),
+    ] {
+        let path = site.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("its directory")).expect("creating it");
+        std::fs::write(path, text).expect("writing the site");
+    }
+    let output = sdo_build_as(site.path(), &["--as", "binary"]);
+    assert!(output.status.success(), "{}", output.status);
+    assert!(site.path().join("dist/site").is_file());
+}

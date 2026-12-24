@@ -9,7 +9,9 @@
 //!
 //! Events arrive in bursts (an editor's save is a write, a rename and a
 //! metadata change), so they are gathered until the files have been quiet
-//! for [`QUIET`], and passed on as one batch of paths.
+//! for [`QUIET`], and passed on as one batch of paths. A file that came and
+//! went within a burst is not among them, since nothing can read it: `ln -sfn`
+//! makes one, and a step that runs it where it watches would never be done.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -49,10 +51,12 @@ pub fn spawn(
     let mut rules = Rules::new(roots, staging, excluded);
     let mut watched = HashSet::new();
     let mut dirs = Vec::new();
+    // Every file there is, by which one that has gone is known to have been.
+    let mut seen: HashSet<PathBuf> = files.iter().cloned().collect();
     for root in roots {
-        rules.walk(root, &mut dirs);
+        rules.walk(root, &mut dirs, &mut seen);
     }
-    rules.walk(staging, &mut dirs);
+    rules.walk(staging, &mut dirs, &mut seen);
     let mut walked: Vec<PathBuf> = roots.to_vec();
     walked.push(staging.to_owned());
     dirs.extend(
@@ -93,7 +97,7 @@ pub fn spawn(
                     // Watched afresh even if it was before: a directory
                     // removed and made again (a branch switched and back) is
                     // a new directory to inotify, which dropped the old watch.
-                    rules.walk(&path, &mut found);
+                    rules.walk(&path, &mut found, &mut seen);
                 } else if watched.contains(&path) {
                     let gone: Vec<_> = watched
                         .iter()
@@ -111,9 +115,8 @@ pub fn spawn(
                     if rules.ignored(&path, false) {
                         continue;
                     }
-                // Gone, so whether it was a directory is unknown: either way
-                // an ignore rule matches it, it is not a change.
-                } else if rules.ignored(&path, false) || rules.ignored(&path, true) {
+                    seen.insert(path.clone());
+                } else if !seen.remove(&path) || rules.ignored(&path, false) {
                     continue;
                 }
                 changed.push(path);
@@ -216,22 +219,22 @@ impl Rules {
         }
     }
 
-    /// Every directory from `dir` down that is not ignored, loading the
-    /// ignore files found on the way.
-    fn walk(&mut self, dir: &Path, out: &mut Vec<PathBuf>) {
+    /// Every directory from `dir` down that is not ignored, and the files in
+    /// them, loading the ignore files found on the way.
+    fn walk(&mut self, dir: &Path, out: &mut Vec<PathBuf>, files: &mut HashSet<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
         self.load(dir);
         out.push(dir.to_owned());
         for entry in entries.flatten() {
+            let path = entry.path();
             // A symbolic link is not followed: it leads out of the site, or
             // back into it.
-            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                let path = entry.path();
-                if !self.ignored(&path, true) {
-                    self.walk(&path, out);
-                }
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                files.insert(path);
+            } else if !self.ignored(&path, true) {
+                self.walk(&path, out, files);
             }
         }
     }
@@ -334,7 +337,7 @@ mod tests {
         let staging = root.join("target/sando/dev/assets");
         let mut rules = Rules::new(&[root.to_owned()], &staging, vec![root.join("dist")]);
         let mut dirs = Vec::new();
-        rules.walk(root, &mut dirs);
+        rules.walk(root, &mut dirs, &mut HashSet::new());
 
         assert!(dirs.contains(&root.join("src")));
         assert!(!dirs.iter().any(|d| d.starts_with(root.join("target"))));
@@ -352,5 +355,40 @@ mod tests {
         assert!(rules.ignored(&root.join("src/main.rs~"), false));
         assert!(rules.ignored(&root.join("dist/index.html"), false));
         assert!(!rules.ignored(&staging.join("style.css"), false));
+    }
+
+    /// Everything that has changed, once `path` is among it.
+    async fn until(
+        batches: &mut mpsc::UnboundedReceiver<Vec<PathBuf>>,
+        path: &Path,
+    ) -> BTreeSet<PathBuf> {
+        let mut changed = BTreeSet::new();
+        while !changed.contains(path) {
+            let batch = tokio::time::timeout(Duration::from_secs(10), batches.recv()).await;
+            changed.extend(batch.expect("a change").expect("the watcher"));
+        }
+        changed
+    }
+
+    #[tokio::test]
+    async fn a_file_that_comes_and_goes_is_no_change_but_one_that_goes_is() {
+        let dir = site();
+        let root = dir.path().canonicalize().expect("the site");
+        let [old, new, passing] = ["old.rs", "new.rs", "passing"].map(|f| root.join("src").join(f));
+        std::fs::write(&old, "").expect("a file");
+        let staging = root.join("target/sando/dev/assets");
+        let mut batches =
+            spawn(std::slice::from_ref(&root), &[], &staging, Vec::new()).expect("a watcher");
+
+        std::fs::write(&passing, "").expect("a file");
+        std::fs::remove_file(&passing).expect("its removal");
+        std::fs::write(&new, "").expect("a file");
+        let changed = until(&mut batches, &new).await;
+        assert!(!changed.contains(&passing), "{changed:?}");
+
+        std::fs::remove_file(&old).expect("its removal");
+        until(&mut batches, &old).await;
+        std::fs::remove_file(&new).expect("its removal");
+        until(&mut batches, &new).await;
     }
 }

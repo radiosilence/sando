@@ -151,7 +151,7 @@ directory = "dist"
 
 A Worker has no socket to bind, so its library has a `fetch` handler over the router, beside the `main.rs` that `sdo dev` runs. `sando` compiles for it, without `listener()`. `sdo new --template askamastar --deploy workers` writes a site that has both.
 
-The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)), and the build fails if the program does not carry them. An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
+The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)), and `binary` fails if the program does not carry them. `worker` only warns, since Cloudflare has the files, and a page that links one by its name in the source finds it. An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
 
 ## Sando.toml
 
