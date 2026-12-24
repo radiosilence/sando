@@ -43,8 +43,9 @@ pub fn build(project: &Project, kind: BuildAs, cwd: &Path) -> anyhow::Result<Str
             ))
         }
         (BuildAs::Worker, Launch::Cargo { package, .. }) => {
-            let dir = app::package_dir(&project.root, package)?;
-            worker(&dir, &published)?;
+            let package = app::find_package(&project.root, package)?;
+            let dir = package.dir()?;
+            worker(dir, &published)?;
             // Not an error, since Cloudflare serves the files themselves: one
             // whose pages name them as they are in the source has all it needs.
             if !carries(&dir.join("build/index_bg.wasm"), &names)? {

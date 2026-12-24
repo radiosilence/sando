@@ -39,5 +39,5 @@ watch = "tailwindcss --input styles/app.css --output {assets}/style.css --watch"
 # a build that ran it would be rewriting its own input.
 [[steps]]
 name = "messages"
-dev = "cargo run --quiet --package static-example --bin messages"
+dev = "cargo run --quiet --bin messages"
 on = ["templates/**"]
