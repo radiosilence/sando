@@ -11,14 +11,18 @@ use tower::ServiceExt as _;
 use askamastar_example::{App, items::Items, router};
 
 /// The site, with its assets published as `sdo` publishes them, for as long as
-/// the directory is held.
+/// the directory is held. Empty files stand in for them.
 async fn site() -> (Router, TempDir) {
+    let assets = tempfile::tempdir().expect("a directory");
+    for name in ["style.css", "robots.txt"] {
+        std::fs::write(assets.path().join(name), "").expect("an asset");
+    }
     let published = tempfile::tempdir().expect("a directory");
     let options = pipeline::Options {
         fixed: &["robots.txt".to_owned()],
         origin: None,
     };
-    pipeline::publish("assets".as_ref(), published.path(), options).expect("the assets publish");
+    pipeline::publish(assets.path(), published.path(), options).expect("the assets publish");
     let app = App {
         assets: Assets::open(published.path()).expect("the manifest reads"),
         items: Items::open().await.expect("the list opens"),

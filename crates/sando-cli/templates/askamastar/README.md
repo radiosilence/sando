@@ -30,7 +30,16 @@ mise run check   # formatting, lints, templates and tests
 | `src/main.rs` | The site as a server, for `mise run dev` |
 <!-- sdo-new: end -->
 | `templates/`, `assets/` | What the page is drawn with. An asset is named with `Assets::href`, which gives its published address |
+<!-- sdo-new: koan -->
+| `styles/app.css` | The stylesheet, for Tailwind, over the kōan web kit's |
+<!-- sdo-new: end -->
 | `Sando.toml` | The site's address and how it is built. Set `origin` to where it is served |
+<!-- sdo-new: koan -->
+
+## The kōan web kit
+
+The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and `styles/app.css` has the site's own colour. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
+<!-- sdo-new: end -->
 
 ## Deploying
 

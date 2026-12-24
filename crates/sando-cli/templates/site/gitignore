@@ -1,5 +1,8 @@
 /target
 /dist
+# sdo-new: koan
+/styles/kit
+# sdo-new: end
 # sdo-new: askamastar-workers
 /build
 # sdo-new: end

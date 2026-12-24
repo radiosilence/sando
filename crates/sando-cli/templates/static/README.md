@@ -23,6 +23,12 @@ mise run build   # the site, in dist/
 Text goes in a template as `{{ __("Hello") }}`, and `mise run dev` writes it into every catalogue as it is saved. `mise run messages` does so by hand. What a language has not translated is shown as the template has it.
 
 To add a language, list it in `Sando.toml`, make an empty `locales/<code>/messages.po`, and run `mise run messages`.
+<!-- sdo-new: koan -->
+
+## The kōan web kit
+
+The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and `styles/app.css` has the site's own colour. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
+<!-- sdo-new: end -->
 
 ## Deploying
 

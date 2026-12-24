@@ -1,0 +1,15 @@
+@import "tailwindcss" source(none);
+@source "../templates";
+@import "./kit/theme.css";
+
+/* The site's own colour, dark then light, each at least 4.5:1 on the kit's
+ * --surface. The kit's README names the rest. */
+:root {
+  --brand: #4fd6f0;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --brand: #066f82;
+  }
+}

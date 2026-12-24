@@ -1,0 +1,15 @@
+[assets]
+# The kit's stylesheet names its font, with a hash of it in the query.
+fixed = ["geist-mono.woff2"]
+
+# The kōan web kit's stylesheet and font come from its source, at the version in
+# Cargo.lock, so that they are those of the controls the templates write.
+[[steps]]
+name = "kit"
+build = "mise run kit && cp styles/kit/geist-mono.woff2 {assets}/"
+
+[[steps]]
+name = "tailwind"
+build = "tailwindcss --input styles/app.css --output {assets}/style.css --minify"
+on = ["styles/**"]
+watch = "tailwindcss --input styles/app.css --output {assets}/style.css --watch"

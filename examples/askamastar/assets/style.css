@@ -1,3 +1,4 @@
+/* sdo-new: plain */
 body {
   font-family: system-ui, sans-serif;
   margin: 2rem;
@@ -31,3 +32,4 @@ li {
 [aria-checked="true"] {
   text-decoration: line-through;
 }
+/* sdo-new: end */

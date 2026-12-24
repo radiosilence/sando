@@ -4,9 +4,11 @@
 //! template cannot fall behind without a check failing. `templates/` holds
 //! links to them, and beside them what a site has and an example does not. A
 //! site is layers of whole files, each over the last: what every site has, its
-//! template, and that template's own for the deployment and the state. Within a
-//! file, the lines between `sdo-new: <names>` and `sdo-new: end` are kept when
-//! one of the names was chosen.
+//! template, and that template's own for the deployment, the state and the look.
+//! Within a file, the lines between `sdo-new: <names>` and `sdo-new: end` are
+//! kept when one of the names was chosen, and a file with none left is not
+//! written. What a layer has under `merge/` goes into the TOML file of that name
+//! rather than over it.
 //!
 //! On a terminal it asks for what the flags leave out. Anywhere else it names
 //! the flag that is missing.
@@ -20,7 +22,7 @@ use anyhow::{Context as _, bail, ensure};
 use askama_gettext::{Forms, Syntax, extract, merge};
 use clap::{ValueEnum, ValueHint};
 use sando::config;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::status;
 
@@ -44,6 +46,9 @@ pub struct Options {
     /// Where an application that is a server keeps its state (default: memory).
     #[arg(long)]
     state: Option<State>,
+    /// What it is drawn with (default: plain).
+    #[arg(long)]
+    look: Option<Look>,
     /// The cargo package's name (default: the directory's).
     #[arg(long)]
     name: Option<String>,
@@ -91,6 +96,23 @@ impl State {
         match self {
             Self::Memory => "memory",
             Self::Redis => "redis",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Look {
+    /// A stylesheet of its own, to make what you like of.
+    Plain,
+    /// The kōan web kit's controls, colours and type (koan-kit-web).
+    Koan,
+}
+
+impl Look {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Koan => "koan",
         }
     }
 }
@@ -158,6 +180,7 @@ struct Site {
     deploy: Deploy,
     /// Where a server keeps its state. The other deployments leave no choice.
     state: Option<State>,
+    look: Look,
     /// Empty for a template that has no languages.
     locales: Vec<String>,
 }
@@ -324,6 +347,23 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
         None => None,
     };
 
+    let look = match options.look {
+        Some(look) => look,
+        None if asking => cliclack::select("What is it drawn with?")
+            .item(
+                Look::Plain,
+                "Its own stylesheet",
+                "to make what you like of",
+            )
+            .item(
+                Look::Koan,
+                "The kōan web kit",
+                "koan-kit-web's controls, colours and type",
+            )
+            .interact()?,
+        None => Look::Plain,
+    };
+
     let locales = match (template, options.locales) {
         (Template::Askamastar, None) => Vec::new(),
         (Template::Askamastar, Some(_)) => bail!("--locales is for --template static"),
@@ -347,6 +387,7 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
         template,
         deploy,
         state,
+        look,
         locales,
     };
     Ok((dir, site))
@@ -474,6 +515,7 @@ impl Site {
         [self.template.name(), self.deploy.name()]
             .into_iter()
             .chain(self.state.map(State::name))
+            .chain([self.look.name()])
             .collect()
     }
 
@@ -489,7 +531,7 @@ impl Site {
 
     /// Every file of the site, by its path in it.
     fn files(&self) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
-        let mut files = BTreeMap::new();
+        let mut files = BTreeMap::<String, Vec<u8>>::new();
         let layers = ["site".to_owned(), self.template.name().to_owned()];
         for layer in layers.into_iter().chain(self.own()) {
             for (path, bytes) in FILES {
@@ -507,21 +549,37 @@ impl Site {
                 {
                     continue;
                 }
-                let contents = match std::str::from_utf8(bytes) {
-                    Ok(text) => self
-                        .fill(path, text)
-                        .with_context(|| format!("the template's {path}"))?
-                        .into_bytes(),
-                    Err(_) => bytes.to_vec(),
-                };
                 // Under other names in `templates/`, where cargo and git would
                 // take them for their own.
-                let path = match path {
+                let named = |path| match path {
                     "manifest.toml" => "Cargo.toml",
                     "gitignore" => ".gitignore",
                     path => path,
                 };
-                files.insert(path.to_owned(), contents);
+                if let Some(path) = path.strip_prefix("merge/") {
+                    let whole = files.get_mut(named(path));
+                    let whole = whole.with_context(|| format!("no {path} to merge into"))?;
+                    *whole = std::str::from_utf8(whole)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|text| merged(text, std::str::from_utf8(bytes)?))
+                        .with_context(|| format!("merging into {path}"))?
+                        .into_bytes();
+                    continue;
+                }
+                let contents = match std::str::from_utf8(bytes) {
+                    Ok(text) => {
+                        let filled = self
+                            .fill(path, text)
+                            .with_context(|| format!("the template's {path}"))?;
+                        // Every part of it was for other sites.
+                        if filled.is_empty() && !text.is_empty() {
+                            continue;
+                        }
+                        filled.into_bytes()
+                    }
+                    Err(_) => bytes.to_vec(),
+                };
+                files.insert(named(path).to_owned(), contents);
             }
         }
         Ok(files)
@@ -579,6 +637,57 @@ fn parts(text: &str, chosen: &[&str]) -> String {
         }
     }
     kept
+}
+
+/// A TOML file with what another adds to it.
+fn merged(whole: &str, more: &str) -> anyhow::Result<String> {
+    let mut whole: DocumentMut = whole.parse()?;
+    let more: DocumentMut = more.parse()?;
+    merge(whole.as_table_mut(), more.as_table());
+    Ok(whole.to_string())
+}
+
+/// Tables take in keys and arrays values. A list of tables goes before the one
+/// there is, since a step runs before those after it.
+fn merge(whole: &mut dyn TableLike, more: &dyn TableLike) {
+    for (key, item) in more.iter() {
+        match (whole.get_mut(key), item) {
+            (Some(Item::ArrayOfTables(there)), Item::ArrayOfTables(more)) => {
+                let mut all = ArrayOfTables::new();
+                for table in more {
+                    let mut table = table.clone();
+                    // Written where it now is, not where it was in its own file.
+                    table.set_position(None);
+                    all.push(table);
+                }
+                all.extend(there.iter().cloned());
+                *there = all;
+            }
+            (Some(there), item) if there.is_array() && item.is_array() => {
+                if let (Some(there), Some(more)) = (there.as_array_mut(), item.as_array()) {
+                    // `extend` would put no space between them.
+                    for value in more {
+                        there.push(value.clone());
+                    }
+                }
+            }
+            (Some(there), item) if there.is_table_like() && item.is_table_like() => {
+                if let (Some(there), Some(more)) = (there.as_table_like_mut(), item.as_table_like())
+                {
+                    merge(there, more);
+                }
+            }
+            _ => {
+                let mut item = item.clone();
+                if let Item::ArrayOfTables(tables) = &mut item {
+                    for table in tables.iter_mut() {
+                        table.set_position(None);
+                    }
+                }
+                whole.insert(key, item);
+            }
+        }
+    }
 }
 
 /// Every table of dependencies in a manifest, those for some targets included.
@@ -744,11 +853,13 @@ mod tests {
                 };
                 states.iter().map(move |state| (template, deploy, *state))
             })
-            .map(move |(template, deploy, state)| Site {
+            .flat_map(|site| [Look::Plain, Look::Koan].map(move |look| (site, look)))
+            .map(move |((template, deploy, state), look)| Site {
                 name: name.to_owned(),
                 template,
                 deploy,
                 state,
+                look,
                 locales: match template {
                     Template::Askamastar => Vec::new(),
                     Template::Static => vec!["en-GB".to_owned(), "fr-FR".to_owned()],
@@ -810,7 +921,33 @@ mod tests {
                 container && !is_static
             );
             assert_eq!(has("compose.yaml", "valkey"), container && redis);
-            assert_eq!(has("mise.toml", "tailwindcss"), is_static);
+            let koan = site.look == Look::Koan;
+            assert_eq!(has("mise.toml", "tailwindcss"), is_static || koan);
+            assert_eq!(has("mise.toml", "[tasks.kit]"), koan);
+            assert_eq!(has("mise.toml", "node = "), workers || koan);
+            assert_eq!(has("Cargo.toml", "koan-kit-web = "), koan);
+            assert_eq!(has("styles/app.css", "./kit/theme.css"), koan);
+            assert_eq!(files.contains_key("assets/style.css"), !is_static && !koan);
+            let config: DocumentMut = String::from_utf8_lossy(&files["Sando.toml"])
+                .parse()
+                .expect("it parses");
+            let steps = config.get("steps").and_then(Item::as_array_of_tables);
+            let steps: Vec<_> = steps
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step["name"].as_str())
+                .collect();
+            let expected = [
+                ("kit", koan),
+                ("tailwind", koan || is_static),
+                ("messages", is_static),
+                ("valkey", redis),
+            ];
+            let expected: Vec<_> = expected
+                .into_iter()
+                .filter_map(|(step, has)| has.then_some(step))
+                .collect();
+            assert_eq!(steps, expected, "{site:?}");
             assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);
             assert_eq!(has("Sando.toml", "as = \"binary\""), !workers && !is_static);
             assert_eq!(has("Sando.toml", "as = \"worker\""), workers && !is_static);
@@ -893,6 +1030,47 @@ unsafe_code = "forbid"
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 "#
+        );
+    }
+
+    #[test]
+    fn what_is_merged_is_written_where_it_belongs() {
+        let whole = "\
+[assets]
+dir = \"assets\"
+fixed = [\"robots.txt\"]
+
+[[steps]]
+name = \"tailwind\"
+
+[build]
+as = \"binary\"
+";
+        let more = "\
+[assets]
+fixed = [\"font.woff2\"]
+
+# Comes first.
+[[steps]]
+name = \"kit\"
+";
+        assert_eq!(
+            merged(whole, more).expect("both parse"),
+            "\
+[assets]
+dir = \"assets\"
+fixed = [\"robots.txt\", \"font.woff2\"]
+
+# Comes first.
+[[steps]]
+name = \"kit\"
+
+[[steps]]
+name = \"tailwind\"
+
+[build]
+as = \"binary\"
+"
         );
     }
 

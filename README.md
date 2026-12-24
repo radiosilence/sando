@@ -19,6 +19,7 @@ mise exec github:radiosilence/sando -- sdo new
 ```sh
 sdo new shop --template askamastar --deploy workers
 sdo new pages --template static --deploy files --locales en-GB,fr-FR
+sdo new kiosk --template askamastar --deploy binary --look koan
 ```
 
 | Template | What it is | `--deploy` |
@@ -33,6 +34,8 @@ Where an application keeps its state follows from how it runs, since each open p
 | One process | Memory, or whatever the site puts in its place | `--deploy binary` or `container` |
 | Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | the same with `--state redis` |
 | A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
+
+`--look koan` draws either template with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its controls in the templates, and its colours and type in a stylesheet that Tailwind compiles from the crate's source. Without it a site has a short stylesheet of its own.
 
 Either template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 

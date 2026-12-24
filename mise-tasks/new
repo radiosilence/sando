@@ -24,7 +24,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root=$PWD
-[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-container askamastar-workers static-files static-container static-workers
+[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-container askamastar-workers askamastar-koan static-files static-container static-workers static-koan
 cargo build --quiet --locked -p sando-cli
 sdo=$root/target/debug/sdo
 export WRANGLER_SEND_METRICS=false
@@ -170,10 +170,15 @@ check() {
       compose down --volumes
       return $told
       ;;
-    askamastar-workers)
+    askamastar-workers | askamastar-koan)
       serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20351
       check_list http://127.0.0.1:20351 http://127.0.0.1:20351 &&
         check_count http://127.0.0.1:20351 http://127.0.0.1:20351
+      ;;
+    static-koan)
+      check_pages || return 1
+      [ -f dist/geist-mono.woff2 ] || fail "the kit's font was not published" || return 1
+      grep -q 'geist-mono.woff2?v=' dist/index.html || fail "index.html does not load the kit's font"
       ;;
     static-files) check_pages && grep -q -i content-security-policy dist/_headers ;;
     static-container)
@@ -196,6 +201,9 @@ for site in "$@"; do
   case $site in
     askamastar-redis) chosen=(--template askamastar --deploy binary --state redis) ;;
     askamastar-container) chosen+=(--state redis) ;;
+    # On Workers, where the kit also has to compile for wasm32.
+    askamastar-koan) chosen=(--template askamastar --deploy workers --look koan) ;;
+    static-koan) chosen=(--template static --deploy files --look koan) ;;
   esac
   "$sdo" new "$work/$site" "${chosen[@]}" --no-git
   cd "$work/$site"
