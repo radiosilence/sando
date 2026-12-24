@@ -12,6 +12,7 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::{Child, Command, Output};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod stub;
@@ -19,6 +20,10 @@ mod stub;
 use stub::{Stub, free_addr};
 
 use sando::pipeline::hashed_name;
+
+/// Held while a test builds the example where it is: a build stages into
+/// `target/sando/` and empties `dist/`, both beside `Sando.toml`.
+static EXAMPLE: Mutex<()> = Mutex::new(());
 
 fn sdo_build(site: &Path) -> Output {
     sdo_build_as(site, &[])
@@ -54,6 +59,7 @@ fn attribute<'a>(html: &'a str, attribute: &str, prefix: &str) -> &'a str {
 
 #[test]
 fn build_crawls_the_example_into_dist_with_hashed_assets() {
+    let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
     let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
     let output = sdo_build(&site);
     assert!(
@@ -398,6 +404,7 @@ fn get(addr: &str, path: &str) -> String {
 
 #[test]
 fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
+    let _held = EXAMPLE.lock().unwrap_or_else(PoisonError::into_inner);
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/minimal");
     let output = sdo_build_as(&example, &["--as", "binary"]);
     assert!(
