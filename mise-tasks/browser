@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+//MISE description="Check in Chrome that sdo dev and askamastar bring changes into the same open page without undoing each other"
+//
+// Both change an open page in place: askamastar through Datastar, with what
+// the app has changed, and sdo dev's client, with what the source has. This
+// runs a copy of examples/askamastar under sdo dev, opens it in headless
+// Chrome and edits it. `$CHROME` names the browser when it is not where one is
+// usually installed. Needs Node 22 or later, for its WebSocket.
+
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const target = path.join(root, "target");
+const site = fs.mkdtempSync(path.join(os.tmpdir(), "sando-browser-"));
+const profile = path.join(site, ".chrome");
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(what, ask, ms = 20_000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await ask();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(50);
+  }
+  throw new Error(`${what}: not within ${ms / 1000} s (last: ${last})`);
+}
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const server = net.createServer().listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+
+/** The example as a package of its own, on this checkout's sando. */
+function copyExample() {
+  fs.cpSync(path.join(root, "examples/askamastar"), site, {
+    recursive: true,
+    filter: (from) => !["target", "dist"].includes(path.basename(from)),
+  });
+  fs.copyFileSync(path.join(root, "Cargo.lock"), path.join(site, "Cargo.lock"));
+  const workspace = fs.readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  const manifest = path.join(site, "Cargo.toml");
+  const example = fs.readFileSync(manifest, "utf8");
+  // cargo warns of one that nothing uses.
+  const uses = (line) => new RegExp(`^${line.split(" ")[0]}[. ]`, "m").test(example);
+  const dependencies = workspace
+    .match(/^\[workspace\.dependencies\][^]*?(?=^\[)/m)[0]
+    .split("\n")
+    .filter((line) => !/^[a-z]/.test(line) || uses(line))
+    .join("\n")
+    .replace("crates/sando", path.join(root, "crates/sando"));
+  const settings = workspace.match(/^\[workspace\.package\][^]*?(?=^\[)/m)[0];
+  const lints = workspace.match(/^\[workspace\.lints\.rust\][^]*?(?=^\[profile)/m)[0];
+  fs.appendFileSync(manifest, `\n[workspace]\n\n${settings}${dependencies}${lints}`);
+}
+
+function edit(file, from, to) {
+  const at = path.join(site, file);
+  const text = fs.readFileSync(at, "utf8");
+  if (!text.includes(from)) throw new Error(`${file} has no ${JSON.stringify(from)}`);
+  fs.writeFileSync(at, text.replace(from, to));
+}
+
+function browser() {
+  const usual = [
+    process.env.CHROME,
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+  ];
+  const found = usual.find((at) => at && fs.existsSync(at));
+  if (!found) throw new Error("no Chrome found; name one in $CHROME");
+  return found;
+}
+
+/** A tab, as far as running a script in it and typing go. */
+async function open(port) {
+  const tabs = async () => (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const tab = await until("Chrome", async () => (await tabs()).find((t) => t.type === "page"));
+  const socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve) => (socket.onopen = resolve));
+  const waiting = new Map();
+  let sent = 0;
+  socket.onmessage = ({ data }) => {
+    const { id, result, error } = JSON.parse(data);
+    if (id) waiting.get(id)(error ? { error } : { result });
+  };
+  const call = async (method, params = {}) => {
+    const answer = new Promise((resolve) => waiting.set(++sent, resolve));
+    socket.send(JSON.stringify({ id: sent, method, params }));
+    const { result, error } = await answer;
+    if (error) throw new Error(`${method}: ${error.message}`);
+    return result;
+  };
+  const run = async (expression) => {
+    const { result, exceptionDetails } = await call("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
+    return result.value;
+  };
+  return { call, run };
+}
+
+const children = [];
+const start = (command, args, options) => {
+  const child = spawn(command, args, options);
+  children.push(child);
+  return child;
+};
+
+async function check() {
+  execFileSync("cargo", ["build", "--quiet", "--locked", "-p", "sando-cli"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+  copyExample();
+  edit("templates/list.html", "</body>", '<div{{ askamastar::keep("kept") }}>drawn</div></body>');
+
+  const [port, debugging] = [await freePort(), await freePort()];
+  const base = `http://127.0.0.1:${port}`;
+  start(path.join(target, "debug/sdo"), ["dev", "--addr", `127.0.0.1:${port}`], {
+    cwd: site,
+    stdio: ["ignore", "inherit", "inherit"],
+    env: { ...process.env, CARGO_TARGET_DIR: path.join(target, "e2e") },
+  });
+  const flags = ["--headless=new", "--no-first-run", `--user-data-dir=${profile}`];
+  // Its sandbox needs what a CI runner does not allow.
+  if (process.env.CI) flags.push("--no-sandbox");
+  start(browser(), [...flags, `--remote-debugging-port=${debugging}`, "about:blank"], {
+    stdio: "ignore",
+  });
+
+  await until("the app", async () => (await fetch(`${base}/healthz`)).ok, 600_000);
+  const { call, run } = await open(debugging);
+  const shows = (what, expression, ms) => until(what, () => run(expression), ms);
+  const says = (text) => `document.querySelector("p").textContent.startsWith("${text}")`;
+  const tick = (id) =>
+    fetch(`${base}/items/${id}/tick`, {
+      method: "POST",
+      body: new URLSearchParams({ done: true }),
+      redirect: "manual",
+    });
+  const follow = (link) => run(`document.querySelectorAll("nav a")[${link}].click()`);
+  const failure = `(() => {
+    const overlay = document.querySelector("sando-overlay");
+    return !!overlay && !overlay.shadowRoot.querySelector(".backdrop").hidden;
+  })()`;
+  /** What the browser alone knows of the page is as it was left. */
+  const untouched = async (after) => {
+    const state = await run(`JSON.stringify([
+      window.opened, document.querySelector("input").value,
+      document.querySelector("#kept").textContent])`);
+    const expected = JSON.stringify([true, "half typed", "changed"]);
+    if (state !== expected) throw new Error(`after ${after}: ${state}, not ${expected}`);
+    console.log(`ok: ${after}`);
+  };
+
+  await call("Page.navigate", { url: `${base}/` });
+  await shows("sdo's client", `!!document.querySelector("sando-overlay")`);
+  await run(`window.opened = true;
+    document.querySelector("#kept").textContent = "changed";
+    document.querySelector("input").focus()`);
+  await call("Input.insertText", { text: "half typed" });
+
+  await tick(1);
+  await shows("a tick made elsewhere", says("1 of"));
+  await untouched("a live update");
+
+  edit("templates/list.html", "<h1>Shopping list", "<h1>The list");
+  await shows("the edited heading", `document.querySelector("h1").textContent === "The list"`);
+  // The list is in memory, so the rebuilt app begins it again.
+  await shows("the rebuilt app", says("0 of"), 180_000);
+  await untouched("a rebuild");
+
+  await tick(2);
+  await shows("a tick in the rebuilt app", says("1 of"));
+  await untouched("a live update from the rebuilt app");
+
+  edit("src/main.rs", "app.items.remove(id);", "app.items.remove(id;");
+  await shows("the build's error", failure, 180_000);
+  await follow(1);
+  await shows("the page a link leads to", `location.search === "?left=true" && ${says("1 of")}`);
+  if (!(await run(failure))) throw new Error("following a link removed the build's error");
+  await untouched("following a link while the build fails");
+
+  edit("src/main.rs", "app.items.remove(id;", "app.items.remove(id);");
+  await shows("the error gone", `!${failure} && ${says("0 of")}`, 180_000);
+  await untouched("the build's repair");
+}
+
+/** Asks a child to stop, and makes it if it does not. */
+async function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const gone = new Promise((resolve) => child.once("exit", resolve));
+  child.kill("SIGTERM");
+  const late = setTimeout(() => child.kill("SIGKILL"), 15_000);
+  await gone;
+  clearTimeout(late);
+}
+
+try {
+  await check();
+} catch (error) {
+  console.error(`error: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  await Promise.all(children.map(stop));
+  fs.rmSync(site, { recursive: true, force: true, maxRetries: 5 });
+}

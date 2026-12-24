@@ -157,6 +157,54 @@ dependencies = [
 ]
 
 [[package]]
+name = "askamastar"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2862e6f71c020c4c5f9987a0af684a15a088f919218dfde2971ab4838c802651"
+dependencies = [
+ "askama",
+ "askama_datastar",
+ "askamastar-macros",
+ "axum",
+ "foldhash",
+ "form_urlencoded",
+ "futures-util",
+ "getrandom",
+ "http-body",
+ "memchr",
+ "percent-encoding",
+ "serde",
+ "serde_html_form",
+ "smallvec",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "askamastar-example"
+version = "0.5.1"
+dependencies = [
+ "anyhow",
+ "askamastar",
+ "axum",
+ "futures-util",
+ "sando",
+ "serde",
+ "tokio",
+]
+
+[[package]]
+name = "askamastar-macros"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "041d1378a813e6b4f8395bdbca864f2fba4671d0b8b39933d0f50c0db722b7da"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -488,6 +536,12 @@ dependencies = [
  "smallvec",
  "writeable",
 ]
+
+[[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "form_urlencoded"
@@ -1283,7 +1337,9 @@ checksum = "5cb47bbdfe5aaf62921705c1be39c4bde7da0ac74cb3d64f3038869c7097ae2f"
 dependencies = [
  "form_urlencoded",
  "indexmap",
+ "itoa",
  "serde_core",
+ "zmij",
 ]
 
 [[package]]

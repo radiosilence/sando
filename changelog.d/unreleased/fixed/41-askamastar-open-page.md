@@ -1,0 +1,1 @@
+- **`sdo dev` works with askamastar.** Its overlay stays when Datastar patches the whole page, so a build error no longer vanishes at the next live update, and an element under `askamastar::keep` is left alone by a rebuild.

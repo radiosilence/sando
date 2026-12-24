@@ -1,0 +1,1 @@
+- **An askamastar example.** `examples/askamastar` is a list whose open pages keep themselves up to date, and `mise run browser` edits it under `sdo dev` in Chrome.

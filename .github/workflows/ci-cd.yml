@@ -225,6 +225,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise-tasks/examples
+      # The runner has Chrome, but not always a Node with a WebSocket.
+      - name: sdo dev in Chrome
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise exec node@24 -- node mise-tasks/browser
       # What docs.rs builds, with broken intra-doc links as errors.
       - name: Docs
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}

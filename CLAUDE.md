@@ -26,7 +26,7 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 
 ## Check
 
-`mise run check` runs what CI runs short of the audit and release builds. `mise run fast` is the pre-push check.
+`mise run check` runs what CI runs short of the audit and release builds. `mise run browser`, part of it, needs Chrome and Node 22: a change to `dev/client.js` that it would not notice breaking adds to it. `mise run fast` is the pre-push check.
 
 ## Invariants
 
@@ -49,6 +49,7 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - **A literal template patch is only a preview.** It is applied to documents the running app renders and replaced by the rebuilt app's own render. A tag change, a short literal that repeats, or a custom askama syntax waits for the rebuild instead.
 - **`/_sando/` is the proxy's.** The client, its event stream and the frame for non-HTML documents live there, never in the app, so they survive restarts and `sdo build`, which crawls the app directly, never sees them.
 - **The proxy injects only into whole documents**, never into a response to a Datastar request or a fragment, and passes event streams and upgraded connections through unbuffered.
+- **The client shares the page with askamastar.** Datastar's patch of a whole page removes what the proxy injected, so the client keeps its state in memory and puts its overlay back, and it leaves alone what `askamastar::keep` marks (`data-keep`).
 - **A page's morph keeps only what a person changed.** Fields typed into, ticked or chosen, details opened, dialogs and values Datastar binds are kept; everything else, hidden fields above all, takes the fresh render.
 
 ## Where things live
@@ -62,4 +63,4 @@ One workflow, `.github/workflows/ci-cd.yml`, ending in `Checks`, the only requir
 - `crates/sando-cli/src/dev/`: `sdo dev`. `mod.rs` (the session: sorting changes, builds, swaps, steps), `proxy.rs` (forwarding, injection, the event stream), `instance.rs` (one running app), `cargo.rs` (the debug build and its diagnostics), `watch.rs` (watching what git does not ignore), `literal.rs` (literal template edits), `page.rs` (the HTML it writes), `client.js` (the browser side) and `idiomorph.js` (vendored, 0BSD).
 - `crates/sando-cli/tests/dev.rs`, `serve.rs` and `build.rs`: `sdo dev`, `sdo serve` and `sdo build`, end to end; `dev.rs` copies the example into a package of its own to edit it. An app `sdo` does not build is `tests/stub`: the test binary run again by `[app].command` as a static file server that can ignore a signal, record the one that stopped it, or quit after one request, so the tests need no other language installed. The standard puts end-to-end tests in a root `tests/`; a virtual workspace has no root package to hold them, so they sit with the binary they drive. The example builds into `target/e2e`, since the test's own cargo holds the workspace's target directory.
 - `tasks/`: the mise tasks sites include from git (`dev`, `serve`, `build`), each only a call to `sdo`. This repository's own tasks are in `mise-tasks/`.
-- `examples/minimal/`: the example site, in Rust. `examples/datastar/`: the same site on askama-datastar and askama-gettext, whose `messages` step extracts the templates' messages into its catalogues under `sdo dev`. `examples/go/`, `flask/` and `hono/`: the same site in Go, Python and TypeScript, each with its tools in its own `mise.toml`; `mise run examples` builds them with `sdo build` and checks `dist/`, in CI's `check` job and `mise run check`. They are not workspace members, which is why `members` names `examples/minimal` and `examples/datastar` rather than a glob.
+- `examples/minimal/`: the example site, in Rust. `examples/datastar/`: the same site on askama-datastar and askama-gettext, whose `messages` step extracts the templates' messages into its catalogues under `sdo dev`. `examples/askamastar/`: a shared list on askamastar, the application `mise run browser` edits under `sdo dev` in Chrome. `examples/go/`, `flask/` and `hono/`: the same site in Go, Python and TypeScript, each with its tools in its own `mise.toml`; `mise run examples` builds them with `sdo build` and checks `dist/`, in CI's `check` job and `mise run check`. They are not workspace members, which is why `members` names `examples/minimal`, `examples/datastar` and `examples/askamastar` rather than a glob.

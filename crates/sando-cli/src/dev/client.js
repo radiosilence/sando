@@ -132,8 +132,7 @@ async function update() {
     callbacks: {
       // A script that ran stays: scripts are compared above.
       beforeNodeRemoved: (node) => node !== overlay.host && node.localName !== "script",
-      beforeNodeMorphed: (old, fresh) =>
-        !(ignoresMorph(old) && ignoresMorph(fresh)),
+      beforeNodeMorphed: (old, fresh) => !keptWhole(old, fresh),
       beforeAttributeUpdated: (name, element) => !kept(name, element),
     },
   });
@@ -181,9 +180,17 @@ async function swapStylesheets(next) {
   }
 }
 
-// Datastar's markers: an element both versions mark is left as it is.
-function ignoresMorph(node) {
-  return node instanceof Element && node.hasAttribute("data-ignore-morph");
+// An element that both versions mark for Datastar to leave alone is left as it
+// is. One that askamastar keeps is rendered with Datastar's marker beside
+// `data-keep`, and in the open page has it only while a patch is applied.
+function keptWhole(old, fresh) {
+  return (
+    old instanceof Element &&
+    fresh instanceof Element &&
+    fresh.hasAttribute("data-ignore-morph") &&
+    (old.hasAttribute("data-ignore-morph") ||
+      (old.hasAttribute("data-keep") && fresh.hasAttribute("data-keep")))
+  );
 }
 
 // State a person has given the page, which a fresh render cannot know: what
@@ -299,7 +306,14 @@ function createOverlay() {
   close.setAttribute("aria-label", "Dismiss");
   panel.append(close, title, detail);
   backdrop.append(panel);
+  // Until the first status says otherwise: a patch can attach it before that.
+  bar.hidden = badge.hidden = backdrop.hidden = true;
   root.append(bar, badge, backdrop);
+
+  // A patch of the whole page, as Datastar applies one, removes what the app
+  // did not render.
+  const attach = () => host.isConnected || document.documentElement.append(host);
+  new MutationObserver(attach).observe(document.documentElement, { childList: true });
 
   let dismissed = null;
   close.addEventListener("click", () => {
@@ -310,7 +324,7 @@ function createOverlay() {
   return {
     host,
     show({ building, failure }) {
-      if (!host.isConnected) document.documentElement.append(host);
+      attach();
       bar.hidden = badge.hidden = !building;
       if (!failure) {
         backdrop.hidden = true;
