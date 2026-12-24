@@ -736,8 +736,10 @@ mod tests {
             .into_iter()
             .flat_map(|template| template.deployments().iter().map(move |to| (template, *to)))
             .flat_map(|(template, deploy)| {
-                let states: &[_] = match deploy {
-                    Deploy::Binary => &[Some(State::Memory), Some(State::Redis)],
+                let states: &[_] = match (template, deploy) {
+                    (Template::Askamastar, Deploy::Binary | Deploy::Container) => {
+                        &[Some(State::Memory), Some(State::Redis)]
+                    }
                     _ => &[None],
                 };
                 states.iter().map(move |state| (template, deploy, *state))
@@ -794,24 +796,24 @@ mod tests {
             let workers = site.deploy == Deploy::Workers;
             assert_eq!(has("wrangler.toml", "name = \"site\""), workers);
             assert_eq!(has("mise.toml", "[tasks.deploy]"), workers);
-            let container = site.deploy == Deploy::Container;
-            assert_eq!(has("Dockerfile", "nano-web"), container);
-            assert_eq!(has("mise.toml", "[tasks.image]"), container);
             let is_static = site.template == Template::Static;
+            let container = site.deploy == Deploy::Container;
+            assert_eq!(has("Dockerfile", "nano-web"), container && is_static);
+            assert_eq!(
+                has("Dockerfile", "COPY site /site"),
+                container && !is_static
+            );
+            assert_eq!(has("mise.toml", "[tasks.image]"), container);
+            let redis = site.state == Some(State::Redis);
+            assert_eq!(has("compose.yaml", "image: site"), container && !is_static);
+            assert_eq!(has("compose.yaml", "valkey"), container && redis);
             assert_eq!(has("mise.toml", "tailwindcss"), is_static);
             assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);
-            let binary = site.deploy == Deploy::Binary;
-            assert_eq!(has("Sando.toml", "as = \"binary\""), binary);
+            assert_eq!(has("Sando.toml", "as = \"binary\""), !workers && !is_static);
             assert_eq!(has("Sando.toml", "as = \"worker\""), workers && !is_static);
             assert_eq!(has("src/worker.rs", "Site"), workers && !is_static);
-            assert_eq!(
-                has("src/items.rs", "Topics::redis"),
-                site.state == Some(State::Redis)
-            );
-            assert_eq!(
-                has("Cargo.toml", "\nredis = "),
-                site.state == Some(State::Redis)
-            );
+            assert_eq!(has("src/items.rs", "Topics::redis"), redis);
+            assert_eq!(has("Cargo.toml", "\nredis = "), redis);
         }
     }
 

@@ -66,9 +66,11 @@ stop() {
   servers=()
 }
 
-# The page at an address, once something answers there.
+# The page at an address, once something answers there. Every error is tried
+# again: Docker accepts connections before what is in the container does, and
+# drops them.
 page() {
-  curl -fs --retry 60 --retry-delay 1 --retry-connrefused --max-time 5 "$1/"
+  curl -fs --retry 60 --retry-delay 1 --retry-all-errors --max-time 5 "$1/"
 }
 
 # The two addresses serve one list: a page that is open on the first is sent
