@@ -1,0 +1,1 @@
+- **`sdo` notices an address taken by a wider or narrower one on macOS,** which lets `127.0.0.1:3000` be bound while another process listens on `0.0.0.0:3000`.
