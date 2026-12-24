@@ -1,0 +1,1 @@
+- **`[dev].overlap = false` runs one instance at a time.** For an app that binds a second port, locks its data or signs in somewhere once: `sdo dev` stops it before starting the next, and requests wait in between.
