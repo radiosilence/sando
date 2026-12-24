@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "askamastar-example"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askamastar",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "axum-example"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askama",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "datastar-example"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askama",
@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "minimal-example"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askama",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "sando"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytes",
  "http",
@@ -1383,7 +1383,7 @@ dependencies = [
 
 [[package]]
 name = "sando-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askama_gettext",
@@ -1582,7 +1582,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "static-example"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "askama",

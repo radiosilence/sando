@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.1
+
+### Added
+
+- **`sdo new --look koan` draws a site with the kōan web kit.** Its colours and type are in a stylesheet compiled from the source of `koan-kit-web`, and an application's templates have its controls.
+- **`sdo new --template minimal` writes a server on axum and askama with one page.** It is deployed as a binary, in a container or as a Cloudflare Worker, and `--look koan` gives it the kōan web kit alone.
+- **`sdo dev` and `sdo serve` offer the next free port when theirs is taken.** Without a terminal to ask on they stop, and the error names that port. `sdo serve` finds out before it builds, not after.
+- **`sdo dev` and `sdo serve` take `--port`,** and `--addr` takes what people type: `localhost:8080`, `:8080`, `0.0.0.0` or an address copied from a browser. What it leaves out is the address in `Sando.toml`, or `127.0.0.1:3000`.
+- **A container site has a `kubernetes.yaml`,** with the site behind an Ingress and, for `--state redis`, a Valkey with a volume. `mise run image` takes the image's name from `IMAGE` and the processor it is for from `ARCH`. The README goes from `sdo new` to a site running on Cloudflare Workers or Kubernetes.
+
+### Fixed
+
+- **`sdo dev` builds in a large repository on macOS.** With about 800 directories or more to watch it had too many files open to start cargo, and stopped at "Bad file descriptor".
+- **`sdo` notices an address taken by a wider or narrower one on macOS,** which lets `127.0.0.1:3000` be bound while another process listens on `0.0.0.0:3000`.
+- **A second `sdo dev` for the same site is refused,** and the error gives the address of the first. On another port, it cleared and rewrote the assets that the first was serving.
+- **A generated constant that a site does not use raises no warning.** Included in a private module, `EMBEDDED`, which 0.6.0 generates for every site, failed a site that denies warnings.
+- **`sdo dev` serves a page whose app was stopped while sending it.** With `overlap = false` the page was a 503; the next instance is asked for it, as it was already for one that had no answer at all.
+
+### Internal
+
+- **The README states the released version.** `mise run versions` checks and sets both of its mentions of `sando`.
+
 ## 0.6.0
 
 ### Added
