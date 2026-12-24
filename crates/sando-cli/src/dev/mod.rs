@@ -24,6 +24,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -96,6 +97,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         restart: true,
         busy: false,
         replacing: false,
+        stopping: None,
         abandon: None,
         reload: false,
         running: HashSet::new(),
@@ -457,6 +459,8 @@ struct Session {
     /// Whether the instance starting replaces one stopped for it, or for one
     /// given up on since.
     replacing: bool,
+    /// Stops what one that crashed left behind.
+    stopping: Option<tokio::task::JoinHandle<()>>,
     /// Set to give up on the instance starting.
     abandon: Option<tokio::sync::watch::Sender<bool>>,
     /// Whether `Sando.toml` changed and is to be read again.
@@ -647,10 +651,10 @@ impl Session {
                         let (jobs, groups) = (jobs.clone(), self.groups.clone());
                         // An app that cannot run beside itself is stopped
                         // before the new one starts.
-                        let previous = if project.config.dev.overlap {
-                            None
+                        let (previous, stopping) = if project.config.dev.overlap {
+                            (None, None)
                         } else {
-                            self.current.take()
+                            (self.current.take(), self.stopping.take())
                         };
                         if previous.is_some() {
                             self.shared.swapping();
@@ -662,6 +666,9 @@ impl Session {
                         tokio::spawn(async move {
                             if let Some(previous) = previous {
                                 previous.stop(Signal::SIGINT).await;
+                            }
+                            if let Some(stopping) = stopping {
+                                let _ = stopping.await;
                             }
                             let label = match &project.launch {
                                 Launch::Cargo { package, bin, .. } => {
@@ -913,7 +920,7 @@ impl Session {
         };
         status::error(&failure.title);
         self.shared.failed(failure);
-        tokio::spawn(instance.stop(Signal::SIGINT));
+        self.stopping = Some(tokio::spawn(instance.stop(Signal::SIGINT)));
     }
 
     async fn shutdown(&mut self, signal: Signal) {
@@ -932,7 +939,15 @@ impl Session {
 /// gets a pipe for stdin that is never written: a tool such as Tailwind's
 /// watch mode exits when its stdin closes, so it ends with `sdo` even when
 /// `sdo` is killed.
-struct Watching(Vec<(Pid, std::process::ChildStdin)>);
+struct Watching(Vec<Watched>);
+
+struct Watched {
+    group: Pid,
+    _stdin: std::process::ChildStdin,
+    /// Set once nothing is left of the group, since its ID can then be taken by
+    /// another.
+    gone: Arc<AtomicBool>,
+}
 
 impl Watching {
     /// Starts every step's `watch` command, or none: those already started
@@ -944,7 +959,7 @@ impl Watching {
                 continue;
             };
             if let Err(error) = started.add(&step.name, command, layout) {
-                for (group, _) in started.0 {
+                for group in started.left() {
                     let _ = killpg(group, Signal::SIGTERM);
                 }
                 return Err(error);
@@ -998,22 +1013,37 @@ impl Watching {
             anyhow::bail!("step {name} started without a stdin");
         };
         let name = name.to_owned();
+        let gone = Arc::new(AtomicBool::new(false));
+        let ended = Arc::clone(&gone);
         std::thread::spawn(move || {
-            if let Ok(status) = child.wait()
+            let status = child.wait();
+            ended.store(killpg(pid, None).is_err(), Ordering::Relaxed);
+            if let Ok(status) = status
                 && !status.success()
             {
                 status::warn(format_args!("step {name} stopped ({status})"));
             }
         });
-        self.0.push((pid, stdin));
+        self.0.push(Watched {
+            group: pid,
+            _stdin: stdin,
+            gone,
+        });
         Ok(())
+    }
+
+    /// Closes their stdins, and returns the groups that are still there.
+    fn left(&mut self) -> Vec<Pid> {
+        let left = self.0.drain(..);
+        left.filter(|watched| !watched.gone.load(Ordering::Relaxed))
+            .map(|watched| watched.group)
+            .collect()
     }
 
     /// Returns once they are gone, since the same command may be started next
     /// and want the same port.
     async fn stop(&mut self) {
-        let groups: Vec<_> = self.0.drain(..).map(|(group, _)| group).collect();
-        instance::stop(&groups).await;
+        instance::stop(&self.left()).await;
     }
 }
 
