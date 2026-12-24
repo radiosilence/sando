@@ -110,7 +110,12 @@ impl FromStr for Address {
 /// Binds `addr`, unless something answers there. Binding alone does not say
 /// so on macOS, where `127.0.0.1:3000` can be bound while another process
 /// listens on `0.0.0.0:3000` or `[::]:3000`, and the other way round.
-fn claim(addr: SocketAddr) -> io::Result<TcpListener> {
+pub fn claim(addr: SocketAddr) -> io::Result<TcpListener> {
+    // Only this machine's addresses can be bound, and only they are asked:
+    // what answers on another's says nothing about the port here.
+    let mut any = addr;
+    any.set_port(0);
+    TcpListener::bind(any)?;
     if addr.port() != 0 && TcpStream::connect_timeout(&probe_addr(addr), ANSWER_TIMEOUT).is_ok() {
         return Err(ErrorKind::AddrInUse.into());
     }

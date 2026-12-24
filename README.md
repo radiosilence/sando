@@ -68,6 +68,8 @@ When something already listens on the address, which would answer for the app, `
 
 ## Developing
 
+One `sdo dev` runs for a site at a time, since a second would write to the same directories: it stops, and the error gives the address of the first.
+
 `sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. An app that cannot run beside itself, because it binds a second port, locks its data or signs in somewhere that allows it once, sets `[dev].overlap = false`: the old instance is stopped before the new one starts, its event streams and WebSockets are closed so that it need not wait for them, and requests wait in between. A build that fails still leaves the old one serving, but an app that fails to start leaves none. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
 
 | Change | What happens |

@@ -658,3 +658,29 @@ fn dev_builds_a_fix_without_waiting_for_an_app_that_never_answers() {
     let took = began.elapsed();
     assert!(took < Duration::from_secs(20), "{took:?}");
 }
+
+#[test]
+fn dev_refuses_a_second_session_on_the_same_site() {
+    let server = Stub {
+        dir: "pages",
+        ..Stub::default()
+    }
+    .command();
+    let first = Alone::start(&server);
+    let second = Command::new(env!("CARGO_BIN_EXE_sdo"))
+        .args(["dev", "--addr", &free_addr().to_string()])
+        .current_dir(first.dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("running sdo");
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert!(!second.status.success(), "{said}");
+    assert!(
+        said.contains(&format!(
+            "already running for this site, on http://{}",
+            first.addr
+        )),
+        "the error says where the first one is: {said}"
+    );
+    assert!(first.page().contains("<p>before</p>"));
+}
