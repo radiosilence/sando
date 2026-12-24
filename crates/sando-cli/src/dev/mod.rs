@@ -794,7 +794,13 @@ impl Session {
             }
         }
         if let Some(first) = app.first() {
-            let shown = first.strip_prefix(&layout.root).unwrap_or(first);
+            // The site itself when what changed in it was not said, and all of
+            // it was looked through.
+            let shown = match first.strip_prefix(&layout.root) {
+                Ok(at) if at.as_os_str().is_empty() => Path::new("."),
+                Ok(at) => at,
+                Err(_) => first,
+            };
             match app.len() {
                 1 => status::say("Changed", shown.display()),
                 n => status::say(

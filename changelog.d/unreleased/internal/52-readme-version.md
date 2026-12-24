@@ -1,0 +1,1 @@
+- **The README states the released version.** `mise run versions` checks and sets both of its mentions of `sando`.
