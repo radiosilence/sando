@@ -10,14 +10,16 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use memchr::memmem;
 use sando::config::{BuildAs, Launch, Project};
 use sando::manifest::{self, HOUR, IMMUTABLE, Manifest};
 
 use crate::headers::{self, Headers};
-use crate::status::{plural, say};
+use crate::status::{plural, say, warn};
 use crate::{app, assets, crawl};
+
+const UNCARRIED: &str = "the program does not carry its assets: its build script has to call sando::build::configure(), and the app to read them with sando::Assets::load(EMBEDDED)";
 
 /// Builds the site, and says what was made in a line.
 pub fn build(project: &Project, kind: BuildAs, cwd: &Path) -> anyhow::Result<String> {
@@ -28,7 +30,7 @@ pub fn build(project: &Project, kind: BuildAs, cwd: &Path) -> anyhow::Result<Str
     match (kind, &project.launch) {
         (BuildAs::Binary, Launch::Cargo { package, bin, .. }) => {
             let built = app::cargo_build(&project.root, package, bin.as_deref(), Some(&published))?;
-            carries(&built, &names)?;
+            ensure!(carries(&built, &names)?, UNCARRIED);
             clear(&dist)?;
             let file = dist.join(built.file_name().context("the binary's name")?);
             let size = std::fs::copy(&built, &file)
@@ -43,7 +45,11 @@ pub fn build(project: &Project, kind: BuildAs, cwd: &Path) -> anyhow::Result<Str
         (BuildAs::Worker, Launch::Cargo { package, .. }) => {
             let dir = app::package_dir(&project.root, package)?;
             worker(&dir, &published)?;
-            carries(&dir.join("build/index_bg.wasm"), &names)?;
+            // Not an error, since Cloudflare serves the files themselves: one
+            // whose pages name them as they are in the source has all it needs.
+            if !carries(&dir.join("build/index_bg.wasm"), &names)? {
+                warn(UNCARRIED);
+            }
             clear(&dist)?;
             let headers = place(&names, &published, &dist)?;
             write(&dist.join(headers::FILE), headers.as_bytes())?;
@@ -92,24 +98,19 @@ fn worker(dir: &Path, published: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Checks that the program at `path` was built with the assets `names` lists.
+/// Whether the program at `path` was built with the assets `names` lists.
 /// Without them it would start, and fail or serve pages that lack them only
 /// where it is deployed.
-fn carries(path: &Path, names: &Manifest) -> anyhow::Result<()> {
+fn carries(path: &Path, names: &Manifest) -> anyhow::Result<bool> {
     // A hashed name is in no program by chance, and they are carried together.
     let Some(name) = names
         .iter()
         .find_map(|(name, file)| (name != file).then_some(file))
     else {
-        return Ok(());
+        return Ok(true);
     };
     let program = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    if memmem::find(&program, name.as_bytes()).is_none() {
-        bail!(
-            "the program does not carry its assets: its build script has to call sando::build::configure(), and the app to read them with sando::Assets::load(EMBEDDED)"
-        );
-    }
-    Ok(())
+    Ok(memmem::find(&program, name.as_bytes()).is_some())
 }
 
 /// Copies the published assets to `dist`, and returns the `_headers` that has
@@ -130,7 +131,7 @@ fn place(names: &Manifest, published: &Path, dist: &Path) -> anyhow::Result<Stri
         let cache = if name == file { HOUR } else { IMMUTABLE };
         headers.record(&format!("/{file}"), [("cache-control", cache)]);
     }
-    Ok(headers.render()? + &own)
+    headers.render(&own)
 }
 
 /// Leaves `dist` empty.
@@ -155,17 +156,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_program_without_its_assets_is_an_error() {
+    fn a_program_without_its_assets_is_known() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let program = dir.path().join("site");
         let hashed = [("style.css".to_owned(), "style.1a2b3c4d.css".to_owned())];
         let names = Manifest::from_iter(hashed);
         std::fs::write(&program, b"\0/style.1a2b3c4d.css\0").expect("writing a program");
-        carries(&program, &names).expect("it names what it carries");
+        assert!(carries(&program, &names).expect("reading it"));
         std::fs::write(&program, b"\0style.css\0").expect("writing a program");
-        let error = carries(&program, &names).expect_err("it names nothing published");
-        assert!(error.to_string().contains("EMBEDDED"), "{error}");
-        carries(&program, &Manifest::default()).expect("there is nothing to carry");
+        assert!(!carries(&program, &names).expect("reading it"));
+        assert!(carries(&program, &Manifest::default()).expect("there is nothing to carry"));
     }
 
     #[test]

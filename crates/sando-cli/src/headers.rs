@@ -17,6 +17,8 @@ use std::fmt::Write as _;
 
 use anyhow::bail;
 
+use crate::crawl::without_html;
+
 /// The file's name in `dist/`.
 pub const FILE: &str = "_headers";
 
@@ -66,18 +68,26 @@ impl Headers {
         }
     }
 
-    /// The file.
-    pub fn render(&self) -> anyhow::Result<String> {
-        let mut rules = self.rules(|header| header == "cache-control")?;
-        if rules.len() > MOST {
-            rules = self.rules(|_| false)?;
+    /// The file, ending with the rules that the site wrote itself, which are
+    /// the ones a host would pass over if there were too many.
+    pub fn render(&self, own: &str) -> anyhow::Result<String> {
+        let theirs = own.lines().filter(|line| names_a_path(line)).count();
+        let once = self.once();
+        let mut fewest = usize::MAX;
+        let mut fitting = None;
+        for (headers, apart) in [(self, true), (self, false), (&once, true), (&once, false)] {
+            let rules = headers.rules(|header| apart && header == "cache-control")?;
+            fewest = fewest.min(rules.len() + theirs);
+            if rules.len() + theirs <= MOST {
+                fitting = Some(rules);
+                break;
+            }
         }
-        if rules.len() > MOST {
+        let Some(rules) = fitting else {
             bail!(
-                "{FILE} would need {} rules, and Cloudflare reads {MOST}; one rule covers a directory whose files all have the same headers, so assets in a directory of their own need one between them",
-                rules.len()
+                "{FILE} would need {fewest} rules, and Cloudflare reads {MOST}; one rule covers a directory whose files all have the same headers, so assets in a directory of their own need one between them"
             );
-        }
+        };
         let mut out = String::new();
         for (path, headers) in rules {
             writeln!(out, "{path}")?;
@@ -85,12 +95,28 @@ impl Headers {
                 writeln!(out, "  {header}")?;
             }
         }
+        out.push_str(own);
         Ok(out)
+    }
+
+    /// Without the `.html` names of pages that Cloudflare serves by another,
+    /// where they are recorded by that one too.
+    fn once(&self) -> Self {
+        let served =
+            |path: &&String| without_html(path).is_none_or(|served| !self.paths.contains(&served));
+        let of = |paths: &BTreeSet<String>| paths.iter().filter(served).cloned().collect();
+        let with = self.with.iter();
+        Self {
+            paths: of(&self.paths),
+            with: with
+                .map(|(header, paths)| (header.clone(), of(paths)))
+                .collect(),
+        }
     }
 
     /// The headers of each rule, with a rule for every path that has a header
     /// which is `apart`.
-    fn rules(&self, apart: fn(&str) -> bool) -> anyhow::Result<BTreeMap<String, Vec<String>>> {
+    fn rules(&self, apart: impl Fn(&str) -> bool) -> anyhow::Result<BTreeMap<String, Vec<String>>> {
         let mut rules: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for ((name, value), with) in &self.with {
             let covering = if apart(name) {
@@ -136,6 +162,12 @@ impl Headers {
     }
 }
 
+/// Whether a line of the file begins a rule, as Cloudflare reads it.
+fn names_a_path(line: &str) -> bool {
+    let first = line.split_whitespace().next().unwrap_or_default();
+    first.starts_with('/') || first.contains("://")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,7 +184,7 @@ mod tests {
         headers.record("/fonts/b.1a2b3c4d.woff2", [safe, year]);
         headers.record("/robots.txt", [safe, ("cache-control", "an hour")]);
         assert_eq!(
-            headers.render().expect("few rules"),
+            headers.render("").expect("few rules"),
             "\
 /*
   x-content-type-options: nosniff
@@ -175,8 +207,35 @@ mod tests {
         for i in 0..=MOST {
             headers.record(&format!("/fonts/{i}.woff2"), [("cache-control", "a year")]);
         }
-        let rules = headers.render().expect("one rule");
+        let rules = headers.render("").expect("one rule");
         assert_eq!(rules, "/fonts/*\n  cache-control: a year\n");
+    }
+
+    #[test]
+    fn a_sites_own_rules_are_among_those_a_host_reads() {
+        let mut headers = Headers::default();
+        headers.record("/", []);
+        for i in 0..MOST {
+            headers.record(&format!("/fonts/{i}.woff2"), [("cache-control", "a year")]);
+        }
+        let apart = headers.render("").expect("a rule each");
+        assert!(apart.contains("/fonts/0.woff2\n"), "{apart}");
+        let own = "# Everything\n/*\n  x-frame-options: DENY\n";
+        let rules = headers.render(own).expect("two rules");
+        assert_eq!(rules, format!("/fonts/*\n  cache-control: a year\n{own}"));
+    }
+
+    #[test]
+    fn a_page_has_one_rule_when_two_for_each_are_too_many() {
+        let mut headers = Headers::default();
+        headers.record("/style.css", [("cache-control", "a year")]);
+        for i in 0..60 {
+            headers.record(&format!("/{i}"), [("cache-control", "none")]);
+            headers.record(&format!("/{i}.html"), [("cache-control", "none")]);
+        }
+        let rules = headers.render("").expect("61 rules");
+        assert!(rules.contains("/59\n  cache-control: none\n"), "{rules}");
+        assert!(!rules.contains(".html"), "{rules}");
     }
 
     #[test]
@@ -184,7 +243,7 @@ mod tests {
         let mut headers = Headers::default();
         let policy = "x".repeat(LONGEST);
         headers.record("/", [("content-security-policy", policy.as_str())]);
-        let error = headers.render().expect_err("a line of 2025");
+        let error = headers.render("").expect_err("a line of 2025");
         assert!(
             error.to_string().contains("content-security-policy"),
             "{error}"
@@ -198,7 +257,7 @@ mod tests {
         for i in 0..=MOST {
             headers.record(&format!("/{i}.css"), [("cache-control", "immutable")]);
         }
-        let error = headers.render().expect_err("a rule each");
+        let error = headers.render("").expect_err("a rule each");
         assert!(error.to_string().contains("101 rules"), "{error}");
     }
 }
