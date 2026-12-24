@@ -65,11 +65,11 @@ docker push ghcr.io/you/askamastar-example:1
 
 With Docker, copy `compose.yaml` there and run `IMAGE=ghcr.io/you/askamastar-example:1 docker compose up --detach`.
 
-On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). It runs what `compose.yaml` does, behind an Ingress of the cluster's default class. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 
 <!-- sdo-new: end -->
 <!-- sdo-new: memory -->
-The list is in one process's memory, so run one. To run several, keep it in a store they share, and tell the others of a change: `sdo new --state redis` writes this site so.
+The list is in one process's memory, so run one, and stop it before a new version starts. To run several, keep it in a store they share, and tell the others of a change: `sdo new --state redis` writes this site so.
 <!-- sdo-new: end -->
 <!-- sdo-new: redis -->
 `REDIS_URL` names the Redis or Valkey that keeps the list, `redis://127.0.0.1/` unless it is set. Any number of processes can serve the site from one, and a change made in one shows in the pages that the others have open. Under `mise run dev`, `sdo` runs a Valkey that begins empty each time.

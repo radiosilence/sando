@@ -6,12 +6,15 @@ metadata:
   name: askamastar-example
 spec:
   # sdo-new: memory
-  # One, since the list is in its memory.
+  # One, since the list is in its memory, and the old one stops before a new one
+  # starts.
   replicas: 1
+  strategy:
+    type: Recreate
   # sdo-new: end
   # sdo-new: redis
   # Any number: a change made in one shows in the pages that the others have
-  # open.
+  # open, and no request is dropped while a new version takes over.
   replicas: 2
   # sdo-new: end
   selector:

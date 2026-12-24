@@ -74,7 +74,7 @@ kubectl apply --filename kubernetes.yaml
 
 `kubernetes.yaml` has two of the server, a Valkey with a volume for what the site keeps, and an Ingress of the cluster's default class, without `tls`, since where certificates come from is the cluster's to say. No request is dropped while a new version takes over. It needs Kubernetes 1.30.
 
-Without `--state redis` the site keeps its state in memory, and runs as one server with no Valkey. The `minimal` and `static` templates have a `kubernetes.yaml` too, with two servers and nothing to keep.
+Without `--state redis` the site keeps its state in memory, and runs as one server with no Valkey, which stops before a new version starts. The `minimal` and `static` templates have a `kubernetes.yaml` too, with two servers and nothing to keep.
 
 ## The contract
 
