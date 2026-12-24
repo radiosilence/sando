@@ -24,9 +24,9 @@ sdo new kiosk --template minimal --deploy binary --look koan
 
 | Template | What it is | `--deploy` |
 |---|---|---|
-| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`container`: an image of that file alone, and a `compose.yaml` that runs it<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
+| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`container`: an image of that file alone, with a `compose.yaml` and a `kubernetes.yaml` that run it<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
 | `minimal` | A server on axum and askama: one page with a form, to grow into anything | the same, but that on Workers it is a Worker alone, which keeps nothing |
-| `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web<br>`workers`: static assets on Cloudflare Workers |
+| `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web, with a `kubernetes.yaml`<br>`workers`: static assets on Cloudflare Workers |
 
 Where an application keeps its state follows from how it runs, since each open page has to be told of a change wherever it was made:
 
@@ -41,6 +41,40 @@ Where an application keeps its state follows from how it runs, since each open p
 Every template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 
 A template is an example in this repository, `examples/askamastar`, `examples/minimal` or `examples/static`, which CI builds, and what `sdo new` writes from it is built and checked outside the repository by `mise run new`.
+
+### On Cloudflare Workers
+
+```sh
+mise exec github:radiosilence/sando -- sdo new shop --template askamastar --deploy workers
+cd shop
+mise install                    # the tools, wrangler among them
+mise run dev                    # http://127.0.0.1:3000, with every change shown in the open pages
+mise run preview                # as Cloudflare will run it, on this machine and without an account
+mise exec -- wrangler login     # once
+mise run deploy                 # prints https://shop.<your subdomain>.workers.dev
+```
+
+The free plan is enough. It has the Durable Object that the site runs in and keeps its state in, and refuses what is over its daily limits rather than charging for it.
+
+### On Kubernetes
+
+```sh
+mise exec github:radiosilence/sando -- sdo new shop --template askamastar --deploy container --state redis
+cd shop
+mise install
+mise run dev
+mise run up                     # the image under Docker Compose, on http://127.0.0.1:3000
+IMAGE=ghcr.io/you/shop:1 ARCH=x86_64 mise run image
+docker push ghcr.io/you/shop:1
+$EDITOR kubernetes.yaml         # set `image` to that, and `host` to the site's address
+kubectl apply --filename kubernetes.yaml
+```
+
+`ARCH` is the processor of the cluster's nodes, `x86_64` or `aarch64`, and this machine's unless it is given. The cluster has to be able to pull the image: what is pushed to ghcr.io is private until its package is made public, and needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/).
+
+`kubernetes.yaml` has two of the server, a Valkey with a volume for what the site keeps, and an Ingress of the cluster's default class, without `tls`, since where certificates come from is the cluster's to say. No request is dropped while a new version takes over. It needs Kubernetes 1.30.
+
+Without `--state redis` the site keeps its state in memory, and runs as one server with no Valkey, which stops before a new version starts. The `minimal` and `static` templates have a `kubernetes.yaml` too, with two servers and nothing to keep.
 
 ## The contract
 

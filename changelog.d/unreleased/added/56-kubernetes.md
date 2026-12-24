@@ -1,0 +1,1 @@
+- **A container site has a `kubernetes.yaml`,** with the site behind an Ingress and, for `--state redis`, a Valkey with a volume. `mise run image` takes the image's name from `IMAGE` and the processor it is for from `ARCH`. The README goes from `sdo new` to a site running on Cloudflare Workers or Kubernetes.

@@ -56,19 +56,34 @@ It is built for the machine it is built on. `CARGO_BUILD_TARGET=x86_64-unknown-l
 <!-- sdo-new: container -->
 `mise run up` builds the server for Linux, puts it in an image of its own (`Dockerfile`) and runs `compose.yaml` on <http://127.0.0.1:3000>, or on the port that `PORT` names. It needs Docker or OrbStack.
 
-To run it elsewhere, push the image to a registry and copy `compose.yaml`, which runs the image that `IMAGE` names. `mise run image` builds for the kind of processor that this machine has.
+To run it elsewhere, build the image under its name in a registry and push it. `ARCH` is the processor it will run on, `x86_64` or `aarch64`, and this machine's unless it is given.
+
+```sh
+IMAGE=ghcr.io/you/askamastar-example:1 ARCH=x86_64 mise run image
+docker push ghcr.io/you/askamastar-example:1
+```
+
+With Docker, copy `compose.yaml` there and run `IMAGE=ghcr.io/you/askamastar-example:1 docker compose up --detach`.
+
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). It runs what `compose.yaml` does, behind an Ingress of the cluster's default class. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 
 <!-- sdo-new: end -->
 <!-- sdo-new: memory -->
-The list is in one process's memory, so run one. To run several, keep it in a store they share, and tell the others of a change: `sdo new --state redis` writes this site so.
+The list is in one process's memory, so run one, and stop it before a new version starts. To run several, keep it in a store they share, and tell the others of a change: `sdo new --state redis` writes this site so.
 <!-- sdo-new: end -->
 <!-- sdo-new: redis -->
 `REDIS_URL` names the Redis or Valkey that keeps the list, `redis://127.0.0.1/` unless it is set. Any number of processes can serve the site from one, and a change made in one shows in the pages that the others have open. Under `mise run dev`, `sdo` runs a Valkey that begins empty each time.
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
-`mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. `mise run preview` runs the same build on this machine, on the port it prints.
+`mise run preview` builds the site and runs it on this machine as Cloudflare would, on the port it prints. `mise run deploy` uploads it, as `wrangler.toml` says, once `mise exec -- wrangler login` has signed in to an account. It prints the address, `https://askamastar-example.<your subdomain>.workers.dev`. For a domain that is on Cloudflare, add it to `wrangler.toml`:
+
+```toml
+[[routes]]
+pattern = "www.example.com"
+custom_domain = true
+```
 
 The whole site runs in one Durable Object, so every request finds the same list and every open page is told of a change. The list is in the object's SQLite, and stays when the object is stopped. Cloudflare serves the assets without asking it, with the headers in `dist/_headers`, to which an `assets/_headers` adds.
 
-One object is one thread in one place, which Cloudflare limits to about 1,000 requests a second, and it is billed for as long as somebody has a page open.
+One object is one thread in one place, which Cloudflare limits to about 1,000 requests a second, and it runs for as long as somebody has a page open. The free plan allows an amount of that each day, and refuses what is over it rather than charging ([limits](https://developers.cloudflare.com/durable-objects/platform/pricing/)).
 <!-- sdo-new: end -->

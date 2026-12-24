@@ -66,6 +66,12 @@ stop() {
   servers=()
 }
 
+# Kubernetes has the objects in kubernetes.yaml, and every field of them.
+check_objects() {
+  mise exec kubeconform@0.8 -- kubeconform -strict kubernetes.yaml ||
+    fail "Kubernetes refuses kubernetes.yaml"
+}
+
 # The page at an address, once something answers there. Every error is tried
 # again: Docker accepts connections before what is in the container does, and
 # drops them.
@@ -166,6 +172,7 @@ check() {
         check_count http://127.0.0.1:20348 http://127.0.0.1:20349
       ;;
     askamastar-container)
+      check_objects || return 1
       images || return 0
       mise run image > "$work/served.log" 2>&1 || fail "the image did not build" || return 1
       compose() { PORT=20352 docker compose --project-name sdo-new "$@" >> "$work/served.log" 2>&1; }
@@ -199,6 +206,7 @@ check() {
       fi
       ;;
     minimal-container)
+      check_objects || return 1
       images || return 0
       mise run image > "$work/served.log" 2>&1 || fail "the image did not build" || return 1
       local greeted=0
@@ -222,6 +230,7 @@ check() {
     static-container)
       check_pages || return 1
       [ ! -f dist/_headers ] || fail "_headers would be served as a page" || return 1
+      check_objects || return 1
       images || return 0
       mise run image > /dev/null 2>&1 || fail "the image did not build"
       ;;
