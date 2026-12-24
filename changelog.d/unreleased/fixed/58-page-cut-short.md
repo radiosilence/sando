@@ -1,0 +1,1 @@
+- **`sdo dev` serves a page whose app was stopped while sending it.** With `overlap = false` the page was a 503; the next instance is asked for it, as it was already for one that had no answer at all.
