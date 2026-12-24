@@ -1,0 +1,1 @@
+- **`sdo dev` builds in a large repository on macOS.** With about 800 directories or more to watch it had too many files open to start cargo, and stopped at "Bad file descriptor".
