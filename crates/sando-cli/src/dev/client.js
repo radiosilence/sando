@@ -132,8 +132,7 @@ async function update() {
     callbacks: {
       // A script that ran stays: scripts are compared above.
       beforeNodeRemoved: (node) => node !== overlay.host && node.localName !== "script",
-      beforeNodeMorphed: (old, fresh) =>
-        !(ignoresMorph(old) && ignoresMorph(fresh)),
+      beforeNodeMorphed: (old, fresh) => !keptWhole(old, fresh),
       beforeAttributeUpdated: (name, element) => !kept(name, element),
     },
   });
@@ -181,13 +180,16 @@ async function swapStylesheets(next) {
   }
 }
 
-// Datastar's marker, and askamastar's for an element it keeps, on which the
-// open page has Datastar's only while a patch is applied. An element both
-// versions mark is left as it is.
-function ignoresMorph(node) {
+// An element that both versions mark for Datastar to leave alone is left as it
+// is. One that askamastar keeps is rendered with Datastar's marker beside
+// `data-keep`, and in the open page has it only while a patch is applied.
+function keptWhole(old, fresh) {
   return (
-    node instanceof Element &&
-    (node.hasAttribute("data-ignore-morph") || node.hasAttribute("data-keep"))
+    old instanceof Element &&
+    fresh instanceof Element &&
+    fresh.hasAttribute("data-ignore-morph") &&
+    (old.hasAttribute("data-ignore-morph") ||
+      (old.hasAttribute("data-keep") && fresh.hasAttribute("data-keep")))
   );
 }
 
@@ -304,6 +306,8 @@ function createOverlay() {
   close.setAttribute("aria-label", "Dismiss");
   panel.append(close, title, detail);
   backdrop.append(panel);
+  // Until the first status says otherwise: a patch can attach it before that.
+  bar.hidden = badge.hidden = backdrop.hidden = true;
   root.append(bar, badge, backdrop);
 
   // A patch of the whole page, as Datastar applies one, removes what the app

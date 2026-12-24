@@ -31,6 +31,7 @@ http-body-util.workspace = true
 hyper = "1.13"
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
 ignore = "0.4.35"
+memchr = "2.8"
 mimalloc = "0.1.52"
 nix.workspace = true
 notify = "9"
