@@ -1,5 +1,10 @@
 //! The site as a browser asks for it, without a server.
 
+// sdo-new: koan
+use std::io;
+// sdo-new: end
+use std::path::Path;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
@@ -8,25 +13,43 @@ use tower::ServiceExt as _;
 
 use minimal_example::router;
 
-/// What the site answers, with empty files in place of its assets.
+/// What the site answers, with its assets published as `sdo` publishes them.
 async fn get(path: &str) -> Response {
-    let (assets, published) = (
-        tempfile::tempdir().expect("a directory"),
-        tempfile::tempdir().expect("a directory"),
-    );
-    for name in ["style.css", "robots.txt"] {
-        std::fs::write(assets.path().join(name), "").expect("an asset");
-    }
+    let assets = Path::new("assets");
+    // sdo-new: koan
+    // An empty stylesheet stands in for Tailwind's.
+    let staging = tempfile::tempdir().expect("a directory");
+    copy(assets, staging.path()).expect("the assets copy");
+    std::fs::write(staging.path().join("style.css"), "").expect("a stylesheet");
+    let assets = staging.path();
+    // sdo-new: end
+    let published = tempfile::tempdir().expect("a directory");
     let options = pipeline::Options {
         fixed: &["robots.txt".to_owned()],
         origin: None,
     };
-    pipeline::publish(assets.path(), published.path(), options).expect("the assets publish");
+    pipeline::publish(assets, published.path(), options).expect("the assets publish");
     let site = router(Assets::open(published.path()).expect("the manifest reads"));
     let request = Request::get(path).body(Body::empty());
     let answer = site.oneshot(request.expect("a request")).await;
     answer.expect("a router does not fail")
 }
+// sdo-new: koan
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir(&to)?;
+            copy(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+// sdo-new: end
 
 #[tokio::test]
 async fn every_response_carries_the_security_headers() {

@@ -185,7 +185,10 @@ check() {
     askamastar-workers | askamastar-koan)
       serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20351
       check_list http://127.0.0.1:20351 http://127.0.0.1:20351 &&
-        check_count http://127.0.0.1:20351 http://127.0.0.1:20351
+        check_count http://127.0.0.1:20351 http://127.0.0.1:20351 || return 1
+      [ "$1" != askamastar-koan ] ||
+        curl -fs --max-time 5 -o /dev/null http://127.0.0.1:20351/geist-mono.woff2 ||
+        fail "the kit's font is not there"
       ;;
     minimal-binary | minimal-koan)
       serve_binary "$1" 20353

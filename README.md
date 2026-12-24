@@ -14,7 +14,7 @@ The design, the alternatives it rejects and the plan are in [#1](https://github.
 mise exec github:radiosilence/sando -- sdo new
 ```
 
-`sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag, so a script answers them all, and without a terminal it names the one that is missing:
+`sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag. Given a directory, a template and a deployment it asks nothing, and without a terminal it names the one that is missing:
 
 ```sh
 sdo new shop --template askamastar --deploy workers
@@ -36,7 +36,7 @@ Where an application keeps its state follows from how it runs, since each open p
 | Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | the same with `--state redis` |
 | A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
 
-`--look koan` draws any of them with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its controls in the templates, and its colours and type in a stylesheet that Tailwind compiles from the crate's source. Without it a site has a short stylesheet of its own. With `--template minimal` it is the kit and nothing else, and with `askamastar` the two together.
+`--look koan` draws any of them with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its colours and type, in a stylesheet that Tailwind compiles from the crate's source, and in an application its controls. Without it a site has a short stylesheet of its own. With `--template minimal` it is the kit and nothing else, and with `askamastar` the two together.
 
 Every template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 

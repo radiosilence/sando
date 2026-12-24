@@ -60,7 +60,11 @@ fn html(template: &impl Template) -> Response {
     }
 }
 
-/// What every response carries.
+/// What every response of the site carries.
+// sdo-new: workers
+/// Cloudflare serves the assets without asking it, and adds only what
+/// `dist/_headers` says.
+// sdo-new: end
 const HEADERS: [(HeaderName, &str); 4] = [
     (
         header::CONTENT_SECURITY_POLICY,

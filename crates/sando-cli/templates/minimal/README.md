@@ -10,7 +10,7 @@ mise run check   # formatting, lints, templates and tests
 
 | | |
 |---|---|
-| `src/lib.rs` | The router, the page, and the headers every response carries |
+| `src/lib.rs` | The router, the page, and the headers its responses carry |
 <!-- sdo-new: binary container -->
 | `src/main.rs` | The server, and how it stops |
 <!-- sdo-new: end -->
@@ -26,7 +26,7 @@ mise run check   # formatting, lints, templates and tests
 
 ## The kōan web kit
 
-The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and `styles/app.css` has the site's own colour. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
+The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and the site's own colour goes in `styles/app.css`. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
 <!-- sdo-new: end -->
 
 ## Deploying
@@ -48,5 +48,5 @@ To run it elsewhere, push the image to a registry and copy `compose.yaml`, which
 <!-- sdo-new: workers -->
 `mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. `mise run preview` runs the same build on this machine, on the port it prints.
 
-Cloudflare serves the assets without asking the Worker, and runs as many of it as there are requests for, so nothing it keeps in memory is there for the next one. `sdo new --template askamastar` writes a site that keeps something.
+Cloudflare serves the assets without asking the Worker, with the headers in `dist/_headers`, to which an `assets/_headers` adds. It runs as many of the Worker as there are requests for, so nothing it keeps in memory is there for the next one. `sdo new --template askamastar` writes a site that keeps something.
 <!-- sdo-new: end -->

@@ -1,5 +1,10 @@
 //! The site as a browser asks for it, without a server.
 
+// sdo-new: koan
+use std::io;
+// sdo-new: end
+use std::path::Path;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
@@ -11,24 +16,44 @@ use tower::ServiceExt as _;
 use askamastar_example::{App, items::Items, router};
 
 /// The site, with its assets published as `sdo` publishes them, for as long as
-/// the directory is held. Empty files stand in for them.
+/// the directory is held.
 async fn site() -> (Router, TempDir) {
-    let assets = tempfile::tempdir().expect("a directory");
-    for name in ["style.css", "robots.txt"] {
-        std::fs::write(assets.path().join(name), "").expect("an asset");
-    }
+    let assets = Path::new("assets");
+    // sdo-new: koan
+    // An empty stylesheet stands in for Tailwind's.
+    let staging = tempfile::tempdir().expect("a directory");
+    copy(assets, staging.path()).expect("the assets copy");
+    std::fs::write(staging.path().join("style.css"), "").expect("a stylesheet");
+    let assets = staging.path();
+    // sdo-new: end
     let published = tempfile::tempdir().expect("a directory");
     let options = pipeline::Options {
         fixed: &["robots.txt".to_owned()],
         origin: None,
     };
-    pipeline::publish(assets.path(), published.path(), options).expect("the assets publish");
+    pipeline::publish(assets, published.path(), options).expect("the assets publish");
     let app = App {
         assets: Assets::open(published.path()).expect("the manifest reads"),
         items: Items::open().await.expect("the list opens"),
     };
     (router(app), published)
 }
+// sdo-new: koan
+
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let to = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir(&to)?;
+            copy(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
+}
+// sdo-new: end
 
 async fn ask(site: &Router, request: Request<Body>) -> Response {
     let answer = site.clone().oneshot(request).await;

@@ -1,1 +1,1 @@
-- **`sdo new --look koan` draws a site with the kōan web kit.** Each template has its controls, and its colours and type in a stylesheet compiled from the source of `koan-kit-web`.
+- **`sdo new --look koan` draws a site with the kōan web kit.** Its colours and type are in a stylesheet compiled from the source of `koan-kit-web`, and an application's templates have its controls.

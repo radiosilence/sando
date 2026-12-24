@@ -22,7 +22,7 @@ mise run check   # formatting, lints, templates and tests
 | `src/items.rs` | The same in memory, for `mise run dev` and the tests |
 | `src/worker.rs` | The site on Cloudflare: all of it in one Durable Object |
 <!-- sdo-new: end -->
-| `src/lib.rs` | The router, and the headers every response carries |
+| `src/lib.rs` | The router, and the headers its responses carry |
 <!-- sdo-new: binary container -->
 | `src/main.rs` | The server: its limits, and how it stops |
 <!-- sdo-new: end -->
@@ -38,7 +38,7 @@ mise run check   # formatting, lints, templates and tests
 
 ## The kōan web kit
 
-The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and `styles/app.css` has the site's own colour. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
+The controls, the colours and the type are [koan-kit-web](https://crates.io/crates/koan-kit-web)'s. A control is a value written in a template, `{{ koan_kit_web::Button::primary("add").submit() }}`, and the site's own colour goes in `styles/app.css`. `mise run kit` links the crate's source to `styles/kit`, which the stylesheet is compiled from, so moving the version in `Cargo.toml` moves both. `mise run check` refuses classes that are not in the kit's look.
 <!-- sdo-new: end -->
 
 ## Deploying
@@ -68,7 +68,7 @@ The list is in one process's memory, so run one. To run several, keep it in a st
 <!-- sdo-new: workers -->
 `mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. `mise run preview` runs the same build on this machine, on the port it prints.
 
-The whole site runs in one Durable Object, so every request finds the same list and every open page is told of a change. The list is in the object's SQLite, and stays when the object is stopped. Cloudflare serves the assets without asking it.
+The whole site runs in one Durable Object, so every request finds the same list and every open page is told of a change. The list is in the object's SQLite, and stays when the object is stopped. Cloudflare serves the assets without asking it, with the headers in `dist/_headers`, to which an `assets/_headers` adds.
 
 One object is one thread in one place, which Cloudflare limits to about 1,000 requests a second, and it is billed for as long as somebody has a page open.
 <!-- sdo-new: end -->

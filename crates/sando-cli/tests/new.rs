@@ -44,6 +44,21 @@ fn a_site_is_written_that_sdo_accepts() {
         ],
         &[
             "new",
+            "shop-on-the-kit",
+            "--template=askamastar",
+            "--deploy=workers",
+            "--look=koan",
+        ],
+        &["new", "page", "--template=minimal", "--deploy=container"],
+        &[
+            "new",
+            "page-on-the-kit",
+            "--template=minimal",
+            "--deploy=binary",
+            "--look=koan",
+        ],
+        &[
+            "new",
             "pages",
             "--template",
             "static",

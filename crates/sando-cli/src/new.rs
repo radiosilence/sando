@@ -10,8 +10,8 @@
 //! written. What a layer has under `merge/` goes into the TOML file of that name
 //! rather than over it.
 //!
-//! On a terminal it asks for what the flags leave out. Anywhere else it names
-//! the flag that is missing.
+//! Without a directory, a template or a deployment, it asks a terminal for all
+//! that the flags leave out. Anywhere else it names the one that is missing.
 
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal as _};
