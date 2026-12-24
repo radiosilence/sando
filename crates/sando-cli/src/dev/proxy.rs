@@ -20,6 +20,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use futures_util::{Stream, StreamExt as _, stream};
 use http::header::{self, HeaderMap, HeaderValue};
+use http::response::Parts;
 use http::{Method, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use hyper_util::client::legacy::Client;
@@ -380,42 +381,32 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         return StatusCode::BAD_REQUEST.into_response();
     };
     parts.uri = uri;
-    let mut response = match shared
-        .client
-        .request(Request::from_parts(parts, body))
-        .await
+    let documents = raw.is_none() && !datastar && !head;
+    let mut answer = ask(&shared, Request::from_parts(parts, body), documents).await;
+    if answer.is_err()
+        && let Some((method, headers)) = again
+        && let Some(now) = shared.settled().await.filter(|now| *now != upstream)
     {
-        Ok(response) => response,
-        Err(error) => {
-            let now = match &again {
-                Some(_) => shared.settled().await.filter(|now| *now != upstream),
-                None => None,
-            };
-            let resent = match again.zip(now) {
-                Some(((method, headers), now)) => {
-                    let mut request = Request::new(Body::empty());
-                    *request.method_mut() = method;
-                    *request.headers_mut() = headers;
-                    upstream = now;
-                    match format!("http://{}{target}", now.addr).parse::<Uri>() {
-                        Ok(uri) => *request.uri_mut() = uri,
-                        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
-                    }
-                    shared.client.request(request).await.ok()
-                }
-                None => None,
-            };
-            match resent {
-                Some(response) => response,
-                None => {
-                    return status_page(
-                        &shared,
-                        page::Status::Unanswered,
-                        "The app did not answer",
-                        &format!("Forwarding to it failed: {error}"),
-                    );
-                }
-            }
+        let Ok(uri) = format!("http://{}{target}", now.addr).parse::<Uri>() else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        let mut request = Request::new(Body::empty());
+        *request.method_mut() = method;
+        *request.uri_mut() = uri;
+        *request.headers_mut() = headers;
+        upstream = now;
+        answer = ask(&shared, request, documents).await;
+    }
+    let mut response = match answer {
+        Ok(Answer::Other(response)) => response,
+        Ok(Answer::Document(parts, bytes)) => return document(&shared, parts, bytes, from_form),
+        Err(message) => {
+            return status_page(
+                &shared,
+                page::Status::Unanswered,
+                "The app did not answer",
+                &message,
+            );
         }
     };
     if let Some(downstream) = downstream
@@ -446,63 +437,10 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         parts
             .headers
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return Response::from_parts(parts, Body::new(body));
+        return Response::from_parts(parts, body);
     }
 
-    let html = parts
-        .headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/html"));
-    if html && !datastar && !head {
-        // Read only as much as it takes to tell a document from a fragment,
-        // so a fragment streamed in parts passes through as it arrives.
-        let mut body = body;
-        let mut start = Vec::new();
-        while !decided(&start) {
-            match body.frame().await {
-                Some(Ok(frame)) => {
-                    if let Ok(data) = frame.into_data() {
-                        start.extend_from_slice(&data);
-                    }
-                }
-                Some(Err(error)) => return unread(&shared, &error),
-                None => break,
-            }
-        }
-        if !page::is_document(&start) {
-            let first = stream::once(async move { Ok(bytes::Bytes::from(start)) });
-            return Response::from_parts(
-                parts,
-                Body::from_stream(first.chain(body.into_data_stream())),
-            );
-        }
-        let rest = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(error) => return unread(&shared, &error),
-        };
-        start.extend_from_slice(&rest);
-        let bytes = start;
-        let text = match std::str::from_utf8(&bytes) {
-            Ok(text) => text,
-            Err(_) => return Response::from_parts(parts, Body::from(bytes)),
-        };
-        let patches = shared
-            .patches
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let patched = literal::apply(text, &patches);
-        let injected = page::inject(&patched, &shared.generation(), from_form);
-        parts.headers.remove(header::CONTENT_LENGTH);
-        parts.headers.remove(header::ETAG);
-        parts.headers.remove(header::LAST_MODIFIED);
-        parts
-            .headers
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return Response::from_parts(parts, Body::from(injected));
-    }
-
+    let html = is_type(&parts.headers, "text/html");
     let attachment = parts
         .headers
         .get(header::CONTENT_DISPOSITION)
@@ -524,16 +462,84 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
             .into_response();
     }
 
-    let live = parts
-        .headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"));
-    if live {
+    if is_type(&parts.headers, "text/event-stream") {
         let body = until(body.into_data_stream(), shared.replaced(upstream));
         return Response::from_parts(parts, body);
     }
-    Response::from_parts(parts, Body::new(body))
+    Response::from_parts(parts, body)
+}
+
+fn is_type(headers: &HeaderMap, media_type: &str) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with(media_type))
+}
+
+/// What the app answered.
+enum Answer {
+    /// A document, all of it.
+    Document(Parts, Vec<u8>),
+    /// Anything else, which passes through as it arrives.
+    Other(Response),
+}
+
+/// Sends the app a request and, where `documents`, reads a document to its
+/// end: the client goes in it, and one that breaks off as its app is stopped
+/// is still the next instance's to answer.
+async fn ask(shared: &Shared, request: Request, documents: bool) -> Result<Answer, String> {
+    let response = shared
+        .client
+        .request(request)
+        .await
+        .map_err(|error| format!("Forwarding to it failed: {error}"))?;
+    if !documents || !is_type(response.headers(), "text/html") {
+        return Ok(Answer::Other(response.map(Body::new)));
+    }
+    let unread = |error: hyper::Error| format!("Reading its response failed: {error}");
+    let (parts, mut body) = response.into_parts();
+    // Read only as much as it takes to tell a document from a fragment, so a
+    // fragment streamed in parts passes through as it arrives.
+    let mut read = Vec::new();
+    while !decided(&read) {
+        let Some(frame) = body.frame().await else {
+            break;
+        };
+        if let Ok(data) = frame.map_err(unread)?.into_data() {
+            read.extend_from_slice(&data);
+        }
+    }
+    if !page::is_document(&read) {
+        let first = stream::once(async move { Ok(bytes::Bytes::from(read)) });
+        let body = Body::from_stream(first.chain(body.into_data_stream()));
+        return Ok(Answer::Other(Response::from_parts(parts, body)));
+    }
+    let rest = body.collect().await.map_err(unread)?;
+    read.extend_from_slice(&rest.to_bytes());
+    Ok(Answer::Document(parts, read))
+}
+
+/// A document with the standing patches and the client in it.
+fn document(shared: &Shared, mut parts: Parts, bytes: Vec<u8>, from_form: bool) -> Response {
+    strip_hop_by_hop(&mut parts.headers);
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return Response::from_parts(parts, Body::from(bytes)),
+    };
+    let patches = shared
+        .patches
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let patched = literal::apply(text, &patches);
+    let injected = page::inject(&patched, &shared.generation(), from_form);
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.remove(header::ETAG);
+    parts.headers.remove(header::LAST_MODIFIED);
+    parts
+        .headers
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Response::from_parts(parts, Body::from(injected))
 }
 
 /// An event stream until the app that sends it is `replaced`, and then an
@@ -567,15 +573,6 @@ fn decided(start: &[u8]) -> bool {
     page::classify(start).is_some()
 }
 
-fn unread(shared: &Shared, error: &hyper::Error) -> Response {
-    status_page(
-        shared,
-        page::Status::Unanswered,
-        "The app did not answer",
-        &format!("Reading its response failed: {error}"),
-    )
-}
-
 fn status_page(shared: &Shared, kind: page::Status, title: &str, message: &str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
@@ -591,6 +588,7 @@ fn status_page(shared: &Shared, kind: page::Status, title: &str, message: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::response::Html;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::{TcpListener, TcpStream};
 
@@ -662,5 +660,51 @@ mod tests {
         let mut echoed = [0; 5];
         stream.read_exact(&mut echoed).await.expect("reading back");
         assert_eq!(&echoed, b"hello");
+    }
+
+    #[tokio::test]
+    async fn a_page_cut_short_by_a_swap_is_asked_of_the_next_instance() {
+        let bind = async || {
+            let listener = TcpListener::bind("127.0.0.1:0").await.expect("binding");
+            let addr = listener.local_addr().expect("its address");
+            (listener, addr)
+        };
+        let ((stopped, first), (listener, next)) = (bind().await, bind().await);
+        let app = Router::new().fallback(|| async { Html("<!doctype html><p>after</p>") });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let shared = Arc::new(Shared::new());
+        shared.set_upstream(Some(first));
+        let (listener, proxy) = bind().await;
+        let app = router(Arc::clone(&shared));
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let mut stream = TcpStream::connect(proxy).await.expect("connecting");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("asking for the page");
+        let (mut app, _) = stopped.accept().await.expect("the request");
+        let mut asked = Vec::new();
+        // All of it, or closing the connection would throw the answer away.
+        while !asked.ends_with(b"\r\n\r\n") {
+            asked.push(app.read_u8().await.expect("reading the request"));
+        }
+        app.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 99\r\n\r\n<!doctype html><p>be",
+        )
+        .await
+        .expect("answering in part");
+        shared.swapping();
+        drop(app);
+        shared.set_upstream(Some(next));
+        shared.serving();
+
+        let mut answer = String::new();
+        stream
+            .read_to_string(&mut answer)
+            .await
+            .expect("reading the answer");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+        assert!(answer.contains("<p>after</p>"), "{answer}");
     }
 }
