@@ -45,7 +45,7 @@ const freePort = () =>
 
 /** The site as `sdo new` writes it, on this checkout's sando. */
 function makeSite() {
-  const args = ["new", site, "--template", "askamastar", "--name", "list", "--no-git"];
+  const args = ["new", site, "--template", "askamastar", "--deploy", "binary", "--name", "list", "--no-git"];
   execFileSync(path.join(target, "debug/sdo"), args, { stdio: "inherit" });
   fs.copyFileSync(path.join(root, "Cargo.lock"), path.join(site, "Cargo.lock"));
   fs.mkdirSync(path.join(site, ".cargo"));

@@ -194,7 +194,7 @@ pub fn run(options: Options) -> anyhow::Result<ExitCode> {
     } else {
         status::say(
             "Created",
-            format_args!("{} ({})", site.name, site.choices()[..].join(", ")),
+            format_args!("{} ({})", site.name, site.choices().join(", ")),
         );
         status::say("Next", next.join(" && "));
     }
