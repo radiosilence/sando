@@ -144,8 +144,10 @@ struct Layout {
     assets: Option<PathBuf>,
     staging: PathBuf,
     public: PathBuf,
-    /// The directories the app is built from or reads as it runs: the site's
-    /// own, its cargo package and the packages it depends on by path.
+    /// The app's package as cargo tells it from others, when cargo builds it.
+    package: Option<String>,
+    /// The directories the app is built from or reads as it runs: its cargo
+    /// package, the packages that depends on by path, and the site's own.
     app: Vec<PathBuf>,
     /// Files outside those that the build reads.
     files: Vec<PathBuf>,
@@ -168,6 +170,7 @@ struct Metadata {
 #[derive(Deserialize)]
 struct MetadataPackage {
     name: String,
+    id: String,
     /// Where a package comes from; none for one on disk.
     source: Option<String>,
     manifest_path: PathBuf,
@@ -244,7 +247,7 @@ impl Layout {
         let mut excluded = vec![root.join("target"), root.join("dist")];
         let mut files = vec![project.file.clone()];
         let mut watch = root.clone();
-        let app = match &project.launch {
+        let (package, mut app) = match &project.launch {
             Launch::Cargo { package, .. } => {
                 let metadata = metadata(&root).await?;
                 let workspace = canonical(&metadata.workspace_root)?;
@@ -265,11 +268,11 @@ impl Layout {
                     .iter()
                     .filter_map(|p| Some((dir(p)?, p)))
                     .collect();
-                let start = metadata
+                let (own, start) = metadata
                     .packages
                     .iter()
                     .find(|p| p.name == *package && p.source.is_none())
-                    .and_then(dir)
+                    .and_then(|own| Some((own, dir(own)?)))
                     .with_context(|| format!("cargo metadata lists no package {package}"))?;
                 let mut app = vec![start.clone()];
                 let mut queue = vec![start];
@@ -295,11 +298,10 @@ impl Layout {
                 if !app.iter().any(|dir| root.starts_with(dir)) {
                     app.push(root.clone());
                 }
-                app
+                (Some(own.id.clone()), app)
             }
-            Launch::Command { .. } => vec![root.clone()],
+            Launch::Command { .. } => (None, vec![root.clone()]),
         };
-        let mut app = app;
         for path in &project.config.dev.watch {
             let path =
                 canonical(&root.join(path)).with_context(|| format!("[dev].watch: {path:?}"))?;
@@ -364,6 +366,7 @@ impl Layout {
             assets,
             staging,
             public,
+            package,
             app,
             files,
             templates,
@@ -606,8 +609,9 @@ impl Session {
         // cargo's own lines are progress through the first build; after it,
         // sdo's say the same in one, and cargo's show only on a failure.
         let loud = self.current.is_none();
+        let package = self.layout.package.clone();
         tokio::spawn(async move {
-            let result = cargo::build(&project, loud).await;
+            let result = cargo::build(&project, package.as_deref(), loud).await;
             let _ = jobs.send(Done::Built {
                 result,
                 snapshot,

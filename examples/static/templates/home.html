@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block title %}{{ __("Hello") }}{% endblock %}
+{% block main %}
+  <h1>{{ __("Hello") }}</h1>
+  <p>{{
+      __("This page is %{template}, styled by %{stylesheet}.")
+          .with("template", "templates/home.html")
+          .with("stylesheet", "styles/app.css")
+  }}</p>
+{% endblock %}

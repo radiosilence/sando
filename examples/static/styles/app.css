@@ -1,0 +1,20 @@
+@import "tailwindcss" source(none);
+@source "../templates";
+
+@layer base {
+  html {
+    color-scheme: light dark;
+  }
+
+  a {
+    @apply underline underline-offset-4 hover:no-underline;
+  }
+
+  a[aria-current] {
+    @apply no-underline;
+  }
+
+  h1 {
+    @apply text-3xl font-semibold;
+  }
+}

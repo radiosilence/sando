@@ -230,6 +230,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: mise-tasks/examples
+      - name: New sites
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise-tasks/new
       # The runner has Chrome, but not always a Node with a WebSocket.
       - name: sdo dev in Chrome
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}

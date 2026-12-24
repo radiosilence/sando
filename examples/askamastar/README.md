@@ -11,9 +11,11 @@ sdo dev      # http://127.0.0.1:3000, brought up to date as files change
 sdo serve    # the release build
 ```
 
+`sdo build` makes it one binary, `dist/askamastar-example`, with its assets inside.
+
 The list is in memory (`src/items.rs`), so it begins again whenever the app does, a rebuild under `sdo dev` included.
 
-`sdo build` writes the list as the app first renders it, and that page needs the running app for everything else. This is a site to run rather than to prerender.
+This is the site that `sdo new --template askamastar` writes. The library is the site, given its state, and `src/main.rs` makes the state and serves it, so that keeping the list elsewhere, or running somewhere that has no socket to listen on, changes one file.
 
 ## Under sdo dev
 

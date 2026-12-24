@@ -1,4 +1,5 @@
 [site]
+# Where the site is served, for the addresses that leave it.
 origin = "https://example.com"
 
 [app]
@@ -8,7 +9,8 @@ ready = "/healthz"
 
 [assets]
 dir = "assets"
+# Asked for by name, so published without a hash.
 fixed = ["robots.txt"]
 
-[prerender]
-entries = ["/robots.txt"]
+[build]
+as = "binary"

@@ -1,0 +1,29 @@
+[package]
+name = "static-example"
+description = "A site prerendered from askama templates, in several languages, with Tailwind"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askama.workspace = true
+askama_gettext = "0.1"
+axum.workspace = true
+# ICU4X shares its plural data through an Rc unless `sync` is on, which
+# leaves askama_gettext's Catalogs neither Send nor Sync.
+icu_provider = { version = "2", default-features = false, features = ["sync"] }
+sando = { workspace = true, features = ["listener", "assets"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+sando = { workspace = true, features = ["pipeline"] }
+tempfile.workspace = true
+tower = { version = "0.5.3", features = ["util"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

@@ -92,6 +92,8 @@ pub fn cargo_build(
     bin: Option<&str>,
     embed: Option<&Path>,
 ) -> anyhow::Result<PathBuf> {
+    // By its id: something it depends on can have the same name.
+    let id = find_package(root, package)?.id;
     let mut command = cargo();
     command
         .args([
@@ -99,7 +101,7 @@ pub fn cargo_build(
             "--release",
             "--message-format=json-render-diagnostics",
             "-p",
-            package,
+            &id,
         ])
         .current_dir(root)
         .stdout(Stdio::piped());
@@ -135,16 +137,27 @@ pub fn cargo_build(
     one_binary(binaries, package)
 }
 
-/// The directory of the package `name`, in the workspace `root` is in.
-pub fn package_dir(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
+/// A package, as cargo describes it.
+#[derive(Deserialize)]
+pub struct Package {
+    name: String,
+    /// What `cargo -p` takes for this package and no other.
+    id: String,
+    manifest_path: PathBuf,
+}
+
+impl Package {
+    pub fn dir(&self) -> anyhow::Result<&Path> {
+        let dir = self.manifest_path.parent();
+        dir.with_context(|| format!("the directory of {}", self.manifest_path.display()))
+    }
+}
+
+/// The package `name`, in the workspace `root` is in.
+pub fn find_package(root: &Path, name: &str) -> anyhow::Result<Package> {
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
-    }
-    #[derive(Deserialize)]
-    struct Package {
-        name: String,
-        manifest_path: PathBuf,
     }
     let output = cargo()
         .args(["metadata", "--format-version", "1", "--no-deps"])
@@ -159,9 +172,8 @@ pub fn package_dir(root: &Path, name: &str) -> anyhow::Result<PathBuf> {
         serde_json::from_slice(&output.stdout).context("reading cargo metadata")?;
     metadata
         .packages
-        .iter()
+        .into_iter()
         .find(|package| package.name == name)
-        .and_then(|package| Some(package.manifest_path.parent()?.to_owned()))
         .with_context(|| format!("cargo metadata lists no package {name}"))
 }
 

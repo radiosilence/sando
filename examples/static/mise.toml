@@ -1,0 +1,3 @@
+[tools]
+# The standalone build, which needs no Node.
+"github:tailwindlabs/tailwindcss" = "4.3.5"

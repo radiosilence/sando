@@ -1,0 +1,42 @@
+msgid ""
+msgstr ""
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: de-DE\n"
+"Plural-Forms: nplurals=2; plural=n != 1;\n"
+
+#: templates/home.html:2 templates/home.html:4
+msgid "Hello"
+msgstr "Hallo"
+
+#: templates/layout.html:25
+msgid "Languages"
+msgstr "Sprachen"
+
+#: templates/not_found.html:2 templates/not_found.html:4
+msgid "Not found"
+msgstr "Nicht gefunden"
+
+#: templates/about.html:5
+msgid "The pages are listed in %{file}."
+msgstr "Die Seiten stehen in %{file}."
+
+#: templates/not_found.html:5
+msgid "There is no page at this address."
+msgstr "Unter dieser Adresse gibt es keine Seite."
+
+#: templates/home.html:6
+msgid "This page is %{template}, styled by %{stylesheet}."
+msgstr "Diese Seite ist %{template}, gestaltet mit %{stylesheet}."
+
+#: templates/about.html:2 templates/about.html:4 templates/layout.html:21
+msgctxt "Nav"
+msgid "About"
+msgstr "Info"
+
+#: templates/layout.html:20
+msgctxt "Nav"
+msgid "Home"
+msgstr "Startseite"
+

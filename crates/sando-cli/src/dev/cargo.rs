@@ -47,10 +47,11 @@ struct Diagnostic {
     rendered: Option<String>,
 }
 
-pub async fn build(project: &Project, loud: bool) -> Result<Built, Failure> {
+/// Builds the app, whose package is `id` to cargo when cargo builds it.
+pub async fn build(project: &Project, id: Option<&str>, loud: bool) -> Result<Built, Failure> {
     match &project.launch {
         Launch::Cargo { package, bin, args } => {
-            cargo(project, package, bin.as_deref(), args, loud).await
+            cargo(project, package, id, bin.as_deref(), args, loud).await
         }
         Launch::Command { command, build } => {
             if let Some(build) = build {
@@ -75,6 +76,7 @@ pub async fn build(project: &Project, loud: bool) -> Result<Built, Failure> {
 async fn cargo(
     project: &Project,
     package: &str,
+    id: Option<&str>,
     bin: Option<&str>,
     args: &[String],
     loud: bool,
@@ -89,8 +91,9 @@ async fn cargo(
     } else {
         "--message-format=json"
     };
+    // By its id: something it depends on can have the same name.
     command
-        .args(["build", format, "-p", package])
+        .args(["build", format, "-p", id.unwrap_or(package)])
         .current_dir(&project.root);
     if let Some(bin) = bin {
         command.args(["--bin", bin]);

@@ -1,5 +1,5 @@
 //! `sdo`: runs a server-rendered site as it is developed, and builds it as
-//! pages, one binary or a Cloudflare Worker.
+//! pages, one binary or a Cloudflare Worker. `sdo new` writes one to start from.
 //!
 //! The app is any program that serves HTTP. `sdo` tells it where to listen
 //! (`SANDO_ADDR`) and where its built assets are (`SANDO_ASSETS`), and waits
@@ -12,6 +12,7 @@ mod build;
 mod crawl;
 mod dev;
 mod headers;
+mod new;
 mod status;
 
 use std::io::Write;
@@ -41,6 +42,7 @@ const STYLES: Styles = Styles::styled()
 
 const EXAMPLES: &str = "\
 Examples:
+  sdo new                        Start a site, choosing its template and deployment
   sdo dev                        Develop, with every change shown in the open pages
   sdo check                      Validate Sando.toml and show what it resolves to
   sdo build                      Prerender the site into dist/
@@ -70,6 +72,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write a new site: an application, or a static site.
+    #[command(after_help = "\
+On a terminal, it asks for what the flags leave out. For example:
+  sdo new
+  sdo new shop --template askamastar
+  sdo new site --template static --deploy workers --locales en-GB,fr-FR")]
+    New(new::Options),
     /// Build and run the app behind a proxy that brings every change into the
     /// open pages in place.
     Dev {
@@ -162,6 +171,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Ok((cwd, project))
     };
     match cli.command {
+        Command::New(options) => new::run(options),
         Command::Completions { shell } => {
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut script);
@@ -272,7 +282,7 @@ mod cli_tests {
             &mut script,
         );
         let script = String::from_utf8(script).expect("a completion script is text");
-        for name in ["dev", "check", "build", "serve", "completions"] {
+        for name in ["new", "dev", "check", "build", "serve", "completions"] {
             assert!(script.contains(name), "the zsh completions name {name}");
         }
     }

@@ -8,6 +8,28 @@ A site that renders on request and also prerenders needs a development loop and 
 
 The design, the alternatives it rejects and the plan are in [#1](https://github.com/radiosilence/sando/issues/1).
 
+## Starting a site
+
+```sh
+mise exec github:radiosilence/sando -- sdo new
+```
+
+`sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag, so a script answers them all, and without a terminal it names the one that is missing:
+
+```sh
+sdo new shop --template askamastar
+sdo new pages --template static --deploy workers --locales en-GB,fr-FR
+```
+
+| Template | What it is | `--deploy` |
+|---|---|---|
+| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. It keeps its state in memory, all of it behind `src/items.rs`. | `binary`: the server as one file, with its assets inside |
+| `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web<br>`workers`: static assets on Cloudflare Workers |
+
+Either has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
+
+A template is an example in this repository, `examples/askamastar` or `examples/static`, which CI builds, and what `sdo new` writes from it is built and checked outside the repository by `mise run new`.
+
 ## The contract
 
 The app is any program that serves HTTP. `sdo` tells it where to listen and where its built assets are, and expects nothing else, so `sdo` works for a server written in anything; only the optional library is Rust.
@@ -17,7 +39,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
-An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and a live application on askamastar.
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and the two sites that `sdo new` starts from.
 
 `sdo` refuses to start when something already listens on the address, since that would answer for the app. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -27,6 +49,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 
 | Command | Does |
 |---|---|
+| `sdo new [DIR]` | Writes a new site ([Starting a site](#starting-a-site)). |
 | `sdo dev [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `--addr`, `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
 | `sdo build [--as KIND]` | Publishes the assets, builds the app in release mode and makes what is deployed, in `dist/` beside `Sando.toml`: `pages`, by running it and crawling it (below), or a `binary` or a `worker` ([Deploying](#deploying)). `--as` is over `[build].as`. |
@@ -235,12 +258,13 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 ## Other languages
 
-`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and a live application on askamastar. CI builds every one with `sdo build`:
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and the two that `sdo new` starts from. CI builds every one with `sdo build`:
 
 | Example | Stack | Under `sdo dev` |
 |---|---|---|
 | `minimal` | Rust: axum, askama and this library | cargo rebuilds what changed; a literal template edit shows first |
 | `datastar` | Rust: axum, askama, askama-datastar and askama-gettext | as `minimal`, and a template edit is extracted into the catalogues, which the restarted app loads |
+| `static` | Rust: axum, askama, askama-gettext and Tailwind, a site to prerender | as `datastar`, and Tailwind rebuilds the stylesheet as a template uses a new class |
 | `askamastar` | Rust: axum and askamastar, a list whose open pages keep themselves up to date | as `minimal`, and each open page's stream goes on from the rebuilt app |
 | `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
 | `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
@@ -298,10 +322,12 @@ sdo completions fish > ~/.config/fish/completions/sdo.fish
 ```
 crates/sando/       the library: config (discovery, parsing, CLDR names), build (codegen),
                     listener, Assets, and the pipeline's hashing and rewriting
-crates/sando-cli/   the sdo binary; tests/ runs sdo dev, sdo serve and sdo build end to end
+crates/sando-cli/   the sdo binary; tests/ runs its commands end to end, and templates/ is what
+                    sdo new writes, most of it links into examples/
 examples/minimal/   a site on sandō, which the end-to-end tests build, serve and crawl
 examples/datastar/  the site with Datastar patches and gettext catalogues
-examples/askamastar/ a live application on askamastar
+examples/askamastar/ an application on askamastar, and examples/static/ a site to prerender:
+                    the templates of sdo new
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; mise run examples builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
@@ -310,7 +336,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `askamastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run browser` runs the askamastar example under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
+mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `static`, `askamastar`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `minimal` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run new` makes a site for each template and deployment, and builds and checks it with its own tasks. `mise run browser` runs one on askamastar under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
 
 ## Releasing
 

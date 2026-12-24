@@ -19,7 +19,12 @@
       {% for item in items %}
         <li id="item-{{ item.id }}">
           <form{{ Tick::at(item.id).form() }}>
-            <button role="checkbox" aria-checked="{{ item.done }}" name="{{ Tick::DONE }}" value="{{ !item.done }}">{{ item.title }}</button>
+            <button
+              role="checkbox"
+              aria-checked="{{ item.done }}"
+              name="{{ Tick::DONE }}"
+              value="{{ !item.done }}"
+            >{{ item.title }}</button>
           </form>
           <form{{ Remove::at(item.id).form() }}>
             <button aria-label="Remove {{ item.title }}">Remove</button>
@@ -28,7 +33,7 @@
       {% endfor %}
     </ul>
     <form{{ Add::at().form() }}>
-      <input name="{{ Add::TITLE }}" aria-label="What to get" maxlength="100" required>
+      <input name="{{ Add::TITLE }}" aria-label="What to get" maxlength="{{ longest }}" required>
       <button>Add</button>
     </form>
   </body>

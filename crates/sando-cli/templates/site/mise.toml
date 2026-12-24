@@ -1,0 +1,61 @@
+[tools]
+rust = { version = "latest", components = "rustfmt,clippy" }
+# sdo, at the version of `sando` in Cargo.toml: move the two together. A release is
+# wanted as soon as it is out, so mise's wait before installing a new one is off.
+"github:radiosilence/sando" = { version = "SANDO_VERSION", minimum_release_age = "0" }
+# Formats the templates and checks them against the code.
+"github:radiosilence/askama-analyzer" = "latest"
+# sdo-new: static
+# The standalone build, which needs no Node. Pinned, since the stylesheet's name is
+# a hash of what it writes.
+"github:tailwindlabs/tailwindcss" = "4.3.5"
+# sdo-new: end
+# sdo-new: workers
+# Uploads the site. It runs on Node.
+node = "24"
+"npm:wrangler" = "4"
+# sdo-new: end
+
+[tasks.dev]
+description = "Develop: every change shown in the open pages, on 127.0.0.1:3000"
+run = "sdo dev"
+
+[tasks.build]
+description = "Build the site as it is deployed, into dist/"
+run = "sdo build"
+
+[tasks.serve]
+description = "Run the release build, on 127.0.0.1:3000"
+run = "sdo serve"
+
+[tasks.fmt]
+description = "Format the code and the templates"
+run = ["cargo fmt", "askama-analyzer fmt templates"]
+
+[tasks.check]
+description = "Formatting, lints, the templates and the tests"
+run = [
+    "cargo fmt --check",
+    "askama-analyzer fmt --check templates",
+    "askama-analyzer check",
+    "cargo clippy --all-targets -- -D warnings",
+    "cargo test",
+]
+# sdo-new: static
+
+[tasks.messages]
+description = "Write the templates' messages into every catalogue"
+run = "cargo run --quiet --bin messages"
+# sdo-new: end
+# sdo-new: container
+
+[tasks.image]
+description = "Build the site, and an image that serves it"
+run = ["sdo build", "docker build --file Dockerfile --tag static-example dist"]
+# sdo-new: end
+# sdo-new: workers
+
+[tasks.deploy]
+description = "Build the site and upload it to Cloudflare"
+run = ["sdo build", "wrangler deploy"]
+# sdo-new: end
