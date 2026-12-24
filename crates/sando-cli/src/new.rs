@@ -77,8 +77,8 @@ enum Deploy {
     Binary,
     /// dist/, for any host of static files (static).
     Files,
-    /// An image: the server and a compose.yaml that runs it, or dist/ served by
-    /// nano-web.
+    /// An image, of the server or of dist/ served by nano-web, and what runs it:
+    /// kubernetes.yaml, and for the server compose.yaml.
     Container,
     /// Cloudflare Workers: the application in a Durable Object, the minimal site
     /// in a Worker alone, or the static site's files.
@@ -166,9 +166,12 @@ impl Deploy {
             (Self::Files, _) => ("Files", "dist/, for any static host"),
             (Self::Container, Template::Askamastar | Template::Minimal) => (
                 "Containers",
-                "the server in an image, and a compose.yaml that runs it",
+                "the server in an image, for Docker Compose or Kubernetes",
             ),
-            (Self::Container, Template::Static) => ("A container", "dist/, served by nano-web"),
+            (Self::Container, Template::Static) => (
+                "A container",
+                "dist/, served by nano-web, for Docker or Kubernetes",
+            ),
             (Self::Workers, Template::Askamastar) => (
                 "Cloudflare Workers",
                 "in a Durable Object, which keeps its state",
@@ -624,6 +627,11 @@ impl Site {
                     .replace("SANDO_VERSION", env!("CARGO_PKG_VERSION"))
                     .replace("SITE_NAME", &self.name);
             }
+            // Its objects have names as hosts do, without an underscore.
+            "kubernetes.yaml" => {
+                let name = self.name.replace('_', "-");
+                return Ok(renamed(&text, self.template.example(), &name));
+            }
             _ => {}
         }
         Ok(renamed(&text, self.template.example(), &self.name))
@@ -935,7 +943,7 @@ mod tests {
                 container && !is_static
             );
             assert_eq!(has("mise.toml", "[tasks.image]"), container);
-            assert_eq!(has("mise.toml", "--tag site dist"), container);
+            assert_eq!(has("mise.toml", "--tag ${IMAGE:-site} dist"), container);
             assert_eq!(has("Cargo.toml", "askamastar = "), askamastar);
             let redis = site.state == Some(State::Redis);
             assert_eq!(
@@ -943,6 +951,14 @@ mod tests {
                 container && !is_static
             );
             assert_eq!(has("compose.yaml", "valkey"), container && redis);
+            assert_eq!(
+                has("kubernetes.yaml", "image: ghcr.io/you/site:1"),
+                container
+            );
+            assert_eq!(
+                has("kubernetes.yaml", "redis://site-valkey/"),
+                container && redis
+            );
             let koan = site.look == Look::Koan;
             assert_eq!(has("mise.toml", "tailwindcss"), is_static || koan);
             assert_eq!(has("mise.toml", "[tasks.kit]"), koan);
@@ -1113,6 +1129,22 @@ as = \"binary\"
         assert!(package("messages", Template::Static).is_err());
         for name in ["site", "corner-shop", "shop_2"] {
             package(name, Template::Static).expect(name);
+        }
+    }
+
+    #[test]
+    fn kubernetes_takes_the_names_of_a_sites_objects() {
+        for site in every_site("my_site") {
+            let files = site.files().expect("the site is written");
+            assert_eq!(
+                files.contains_key("kubernetes.yaml"),
+                site.deploy == Deploy::Container
+            );
+            if let Some(objects) = files.get("kubernetes.yaml") {
+                let objects = String::from_utf8_lossy(objects);
+                assert!(objects.contains("  name: my-site\n"), "{site:?}");
+                assert!(!objects.contains("my_site"), "{site:?}");
+            }
         }
     }
 

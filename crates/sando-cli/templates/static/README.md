@@ -42,8 +42,25 @@ The controls, the colours and the type are [koan-kit-web](https://crates.io/crat
 docker run --rm -p 3000:3000 static-example
 ```
 
+To run it elsewhere, build the image under its name in a registry and push it. `ARCH` is the processor it will run on, `x86_64` or `aarch64`, and this machine's unless it is given.
+
+```sh
+IMAGE=ghcr.io/you/static-example:1 ARCH=x86_64 mise run image
+docker push ghcr.io/you/static-example:1
+```
+
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. The site is behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
+
 nano-web answers with headers of its own, not those in `src/lib.rs`, so a Content-Security-Policy is for whatever stands in front of it to add. It says `Not Found` for an address that is not there, without the page in `404.html`.
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
-`mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. Cloudflare serves `404.html` for an address that is not there, and answers with the headers in `src/lib.rs`, which `sdo build` writes into `_headers`.
+`mise run preview` builds the site and runs it on this machine as Cloudflare would, on the port it prints. `mise run deploy` uploads it, as `wrangler.toml` says, once `mise exec -- wrangler login` has signed in to an account. It prints the address, `https://static-example.<your subdomain>.workers.dev`. For a domain that is on Cloudflare, add it to `wrangler.toml`:
+
+```toml
+[[routes]]
+pattern = "www.example.com"
+custom_domain = true
+```
+
+Cloudflare serves `404.html` for an address that is not there, and answers with the headers in `src/lib.rs`, which `sdo build` writes into `_headers`.
 <!-- sdo-new: end -->

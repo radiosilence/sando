@@ -43,10 +43,25 @@ It is built for the machine it is built on. `CARGO_BUILD_TARGET=x86_64-unknown-l
 <!-- sdo-new: container -->
 `mise run up` builds the server for Linux, puts it in an image of its own (`Dockerfile`) and runs `compose.yaml` on <http://127.0.0.1:3000>, or on the port that `PORT` names. It needs Docker or OrbStack.
 
-To run it elsewhere, push the image to a registry and copy `compose.yaml`, which runs the image that `IMAGE` names. `mise run image` builds for the kind of processor that this machine has.
+To run it elsewhere, build the image under its name in a registry and push it. `ARCH` is the processor it will run on, `x86_64` or `aarch64`, and this machine's unless it is given.
+
+```sh
+IMAGE=ghcr.io/you/minimal-example:1 ARCH=x86_64 mise run image
+docker push ghcr.io/you/minimal-example:1
+```
+
+With Docker, copy `compose.yaml` there and run `IMAGE=ghcr.io/you/minimal-example:1 docker compose up --detach`.
+
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
-`mise run deploy` builds the site and uploads it to Cloudflare Workers, as `wrangler.toml` says. Sign in once with `wrangler login`. `mise run preview` runs the same build on this machine, on the port it prints.
+`mise run preview` builds the site and runs it on this machine as Cloudflare would, on the port it prints. `mise run deploy` uploads it, as `wrangler.toml` says, once `mise exec -- wrangler login` has signed in to an account. It prints the address, `https://minimal-example.<your subdomain>.workers.dev`. For a domain that is on Cloudflare, add it to `wrangler.toml`:
+
+```toml
+[[routes]]
+pattern = "www.example.com"
+custom_domain = true
+```
 
 Cloudflare serves the assets without asking the Worker, with the headers in `dist/_headers`, to which an `assets/_headers` adds. It runs as many of the Worker as there are requests for, so nothing it keeps in memory is there for the next one. `sdo new --template askamastar` writes a site that keeps something.
 <!-- sdo-new: end -->

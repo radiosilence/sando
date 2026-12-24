@@ -104,10 +104,13 @@ run = "cargo run --quiet --bin messages"
 description = "Build the site for Linux, and an image that is it alone"
 # Rust's own linker, since this machine's may link for itself alone.
 env = { CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld", CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld" }
+# To be run elsewhere, IMAGE is the image's name in a registry, and ARCH the
+# processor it is for: x86_64 or aarch64.
 run = """
-export CARGO_BUILD_TARGET=$(uname -m | sed s/arm64/aarch64/)-unknown-linux-musl
+arch=${ARCH:-$(uname -m | sed s/arm64/aarch64/)}
+export CARGO_BUILD_TARGET=$arch-unknown-linux-musl
 sdo build
-docker build --file Dockerfile --tag SITE_NAME dist
+docker build --platform linux/$arch --file Dockerfile --tag ${IMAGE:-SITE_NAME} dist
 """
 
 [tasks.up]
@@ -118,7 +121,12 @@ run = ["mise run image", "docker compose up"]
 
 [tasks.image]
 description = "Build the site, and an image that serves it"
-run = ["sdo build", "docker build --file Dockerfile --tag SITE_NAME dist"]
+# To be run elsewhere, IMAGE is the image's name in a registry, and ARCH the
+# processor it is for: x86_64 or aarch64.
+run = """
+sdo build
+docker build ${ARCH:+--platform linux/$ARCH} --file Dockerfile --tag ${IMAGE:-SITE_NAME} dist
+"""
 # sdo-new: end
 # sdo-new: workers
 
