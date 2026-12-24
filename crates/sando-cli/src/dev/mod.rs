@@ -95,6 +95,7 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         dirty: true,
         restart: true,
         busy: false,
+        replacing: false,
         reload: false,
         running: HashSet::new(),
         pending: HashSet::new(),
@@ -452,6 +453,8 @@ struct Session {
     restart: bool,
     /// Whether a build or a start is under way.
     busy: bool,
+    /// Whether the instance starting replaces one stopped for it.
+    replacing: bool,
     /// Whether `Sando.toml` changed and is to be read again.
     reload: bool,
     /// Steps running, and those changed again meanwhile, by name: an index
@@ -638,9 +641,26 @@ impl Session {
                         let (project, layout) =
                             (Arc::clone(&self.project), Arc::clone(&self.layout));
                         let (jobs, groups) = (jobs.clone(), self.groups.clone());
+                        // An app that cannot run beside itself is stopped
+                        // before the new one starts.
+                        let previous = if project.config.dev.overlap {
+                            None
+                        } else {
+                            self.current.take()
+                        };
+                        if previous.is_some() {
+                            self.shared.swapping();
+                            self.basis = None;
+                        }
+                        self.replacing = previous.is_some();
                         tokio::spawn(async move {
+                            if let Some(previous) = previous {
+                                previous.stop(Signal::SIGINT).await;
+                            }
                             let label = match &project.launch {
-                                Launch::Cargo { package, bin } => bin.as_deref().unwrap_or(package),
+                                Launch::Cargo { package, bin, .. } => {
+                                    bin.as_deref().unwrap_or(package)
+                                }
                                 Launch::Command { .. } => "app",
                             };
                             let result = Instance::start(
@@ -681,16 +701,17 @@ impl Session {
                         self.basis = Some(snapshot);
                         self.shared.serving();
                         let took = started.elapsed().as_secs_f64();
-                        match previous {
-                            None => status::say(
+                        if previous.is_some() || self.replacing {
+                            let what = if compiled { "Rebuilt" } else { "Restarted" };
+                            status::say(what, format_args!("in {took:.2}s"));
+                        } else {
+                            status::say(
                                 "Serving",
                                 format_args!("http://{} (ready in {took:.2}s)", self.shown),
-                            ),
-                            Some(previous) => {
-                                let what = if compiled { "Rebuilt" } else { "Restarted" };
-                                status::say(what, format_args!("in {took:.2}s"));
-                                tokio::spawn(previous.stop(Signal::SIGINT));
-                            }
+                            );
+                        }
+                        if let Some(previous) = previous {
+                            tokio::spawn(previous.stop(Signal::SIGINT));
                         }
                     }
                 }

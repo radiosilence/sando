@@ -189,10 +189,16 @@ fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result
     let file = project.file.strip_prefix(cwd).unwrap_or(&project.file);
     writeln!(out, "{} is valid", file.display())?;
     match &project.launch {
-        Launch::Cargo { package, bin } => match bin {
-            Some(bin) => writeln!(out, "app: cargo package {package}, binary {bin}")?,
-            None => writeln!(out, "app: cargo package {package}")?,
-        },
+        Launch::Cargo { package, bin, args } => {
+            write!(out, "app: cargo package {package}")?;
+            if let Some(bin) = bin {
+                write!(out, ", binary {bin}")?;
+            }
+            if !args.is_empty() {
+                write!(out, ", run with {}", args.join(" "))?;
+            }
+            writeln!(out)?;
+        }
         Launch::Command { command, .. } => writeln!(out, "app: {command}")?,
     }
     if !project.locales.is_empty() {

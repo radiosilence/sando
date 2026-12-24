@@ -95,6 +95,9 @@ pub struct App {
     pub package: Option<String>,
     /// The binary within `package`, when it has more than one.
     pub bin: Option<String>,
+    /// The arguments `package`'s binary is run with.
+    #[serde(default)]
+    pub args: Vec<String>,
     /// A shell command that runs the server, for a server not built by cargo.
     pub command: Option<String>,
     /// A shell command that builds what `command` runs.
@@ -191,7 +194,7 @@ pub struct Step {
     pub on: Vec<String>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dev {
     /// Where `sdo dev` listens.
@@ -202,6 +205,26 @@ pub struct Dev {
     /// changes, as for a file beside `Sando.toml`.
     #[serde(default)]
     pub watch: Vec<String>,
+    /// Whether a new instance of the app may run beside the one it replaces.
+    /// An app that holds what only one can, such as a second port or a lock
+    /// on its data, sets this to false: the old one is stopped first, and
+    /// requests wait for the new one.
+    #[serde(default = "yes")]
+    pub overlap: bool,
+}
+
+impl Default for Dev {
+    fn default() -> Self {
+        Self {
+            addr: None,
+            watch: Vec::new(),
+            overlap: true,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -217,6 +240,7 @@ pub enum Launch {
     Cargo {
         package: String,
         bin: Option<String>,
+        args: Vec<String>,
     },
     Command {
         command: String,
@@ -413,11 +437,15 @@ fn check(config: &Config, root: &Path) -> Result<Launch, String> {
             Launch::Cargo {
                 package: package.clone(),
                 bin: app.bin.clone(),
+                args: app.args.clone(),
             }
         }
         (None, Some(command)) => {
             if app.bin.is_some() {
                 return Err("app.bin: only for `package`".into());
+            }
+            if !app.args.is_empty() {
+                return Err("app.args: only for `package`; `command` has its own".into());
             }
             pattern::check(command, &[], "app.command")?;
             if let Some(build) = &app.build {

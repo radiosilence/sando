@@ -49,7 +49,9 @@ struct Diagnostic {
 
 pub async fn build(project: &Project, loud: bool) -> Result<Built, Failure> {
     match &project.launch {
-        Launch::Cargo { package, bin } => cargo(project, package, bin.as_deref(), loud).await,
+        Launch::Cargo { package, bin, args } => {
+            cargo(project, package, bin.as_deref(), args, loud).await
+        }
         Launch::Command { command, build } => {
             if let Some(build) = build {
                 let mut shell = tokio::process::Command::new("sh");
@@ -74,6 +76,7 @@ async fn cargo(
     project: &Project,
     package: &str,
     bin: Option<&str>,
+    args: &[String],
     loud: bool,
 ) -> Result<Built, Failure> {
     let mut command =
@@ -157,7 +160,7 @@ async fn cargo(
         detail: String::new(),
     })?;
     Ok(Built {
-        program: Program::Binary(program),
+        program: Program::Binary(program, args.to_vec()),
         compiled,
     })
 }

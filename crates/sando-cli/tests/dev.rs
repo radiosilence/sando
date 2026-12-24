@@ -449,3 +449,60 @@ fn dev_patches_and_restarts_an_app_it_does_not_build() {
         "the restarted app serves the edit: {page}"
     );
 }
+
+#[test]
+fn dev_stops_an_app_that_cannot_run_beside_itself_before_starting_the_next() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let site = dir.path();
+    let command = Stub {
+        dir: "pages",
+        hold: Some(free_addr()),
+        ..Stub::default()
+    }
+    .command();
+    std::fs::write(
+        site.join("Sando.toml"),
+        format!("[app]\ncommand = {command:?}\n\n[dev]\noverlap = false\n"),
+    )
+    .expect("writing Sando.toml");
+    std::fs::create_dir(site.join("pages")).expect("creating pages/");
+    let page = site.join("pages/index.html");
+    std::fs::write(&page, "<!doctype html><p>before</p>").expect("writing the page");
+    let addr = free_addr();
+
+    let mut sdo = Guard(
+        Command::new(env!("CARGO_BIN_EXE_sdo"))
+            .args(["dev", "--addr", &addr.to_string()])
+            .current_dir(site)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starting sdo"),
+    );
+    let stderr = sdo.0.stderr.take().expect("sdo's stderr");
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            eprintln!("{line}");
+            send.send(line).ok();
+        }
+    });
+    line(&lines, "Serving http://", CHANGE_TIMEOUT);
+
+    // Whoever asks while neither is running is answered by the next.
+    let (stop, stopped) = mpsc::channel::<()>();
+    let asking = std::thread::spawn(move || {
+        let mut codes = Vec::new();
+        while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
+            codes.push(get(addr, "/", &[]).0);
+        }
+        codes
+    });
+    std::fs::write(&page, "<!doctype html><p>after</p>").expect("editing the page");
+    line(&lines, "Rebuilt in", CHANGE_TIMEOUT);
+    stop.send(()).expect("the asking thread");
+    let codes = asking.join().expect("every request is answered");
+    assert!(codes.iter().all(|code| *code == 200), "{codes:?}");
+    let (_, shown) = get(addr, "/", &[]);
+    assert!(shown.contains("<p>after</p>"), "{shown}");
+}

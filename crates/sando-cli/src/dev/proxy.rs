@@ -25,7 +25,7 @@ use http_body_util::BodyExt as _;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::literal::{self, Patch};
 use super::{Failure, page};
@@ -55,6 +55,9 @@ struct Status {
 pub struct Shared {
     /// The instance serving, if any.
     upstream: RwLock<Option<SocketAddr>>,
+    /// Whether the app is stopped only for as long as the next instance takes
+    /// to start, which requests wait for.
+    swapping: watch::Sender<bool>,
     /// Literal template edits applied to documents until the rebuild.
     patches: RwLock<Vec<Patch>>,
     status: Mutex<Status>,
@@ -74,6 +77,7 @@ impl Shared {
             .unwrap_or_default();
         Self {
             upstream: RwLock::new(None),
+            swapping: watch::Sender::new(false),
             patches: RwLock::new(Vec::new()),
             status: Mutex::new(Status::default()),
             nonce,
@@ -121,6 +125,23 @@ impl Shared {
             .upstream
             .write()
             .unwrap_or_else(PoisonError::into_inner) = addr;
+    }
+
+    /// The app is being stopped for the instance that replaces it.
+    pub fn swapping(&self) {
+        self.swapping.send_replace(true);
+        self.set_upstream(None);
+        self.set_patches(Vec::new());
+    }
+
+    /// The instance serving, once a swap under way has ended.
+    async fn settled(&self) -> Option<SocketAddr> {
+        let _ = self
+            .swapping
+            .subscribe()
+            .wait_for(|swapping| !swapping)
+            .await;
+        self.upstream()
     }
 
     /// Replaces the patches, saying whether they changed.
@@ -174,6 +195,7 @@ impl Shared {
             status.building = false;
             status.failure = None;
         });
+        self.swapping.send_replace(false);
     }
 
     /// A build or the app failed. Whatever was serving still is.
@@ -182,6 +204,7 @@ impl Shared {
             status.building = false;
             status.failure = Some(failure);
         });
+        self.swapping.send_replace(false);
     }
 
     fn failing(&self) -> bool {
@@ -275,7 +298,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         .map(str::to_owned);
     let target = raw.clone().unwrap_or_else(|| path_and_query.clone());
 
-    let Some(upstream) = shared.upstream() else {
+    let Some(upstream) = shared.settled().await else {
         let (title, message) = if !shared.failing() {
             (
                 "Starting",
@@ -334,7 +357,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     {
         Ok(response) => response,
         Err(error) => {
-            let retry = again.zip(shared.upstream().filter(|now| *now != upstream));
+            let retry = again.zip(shared.settled().await.filter(|now| *now != upstream));
             let resent = match retry {
                 Some(((method, headers), now)) => {
                     let mut request = Request::new(Body::empty());

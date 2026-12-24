@@ -87,7 +87,11 @@ impl Instance {
             .and_then(|listener| listener.local_addr())
             .map_err(|e| failed(format!("Finding a free port: {e}"), String::new()))?;
         let mut command = match program {
-            Program::Binary(path) => tokio::process::Command::new(path),
+            Program::Binary(path, args) => {
+                let mut command = tokio::process::Command::new(path);
+                command.args(args);
+                command
+            }
             Program::Shell(script) => {
                 let mut command = tokio::process::Command::new("sh");
                 command.arg("-c").arg(script);
