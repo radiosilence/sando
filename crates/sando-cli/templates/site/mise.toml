@@ -7,6 +7,10 @@ rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-un
 # Compiles the Worker, for sdo build.
 "cargo:worker-build" = "0.9"
 # sdo-new: end
+# sdo-new: askamastar-container
+# The targets are the image's: Linux on either kind of machine.
+rust = { version = "latest", components = "rustfmt,clippy", targets = "aarch64-unknown-linux-musl,x86_64-unknown-linux-musl" }
+# sdo-new: end
 # sdo, at the version of `sando` in Cargo.toml: move the two together. A release is
 # wanted as soon as it is out, so mise's wait before installing a new one is off.
 "github:radiosilence/sando" = { version = "SANDO_VERSION", minimum_release_age = "0" }
@@ -76,7 +80,23 @@ REDIS_URL=redis://127.0.0.1:6390/ cargo test
 description = "Write the templates' messages into every catalogue"
 run = "cargo run --quiet --bin messages"
 # sdo-new: end
-# sdo-new: container
+# sdo-new: askamastar-container
+
+[tasks.image]
+description = "Build the site for Linux, and an image that is it alone"
+# Rust's own linker, since this machine's may link for itself alone.
+env = { CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld", CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld" }
+run = """
+export CARGO_BUILD_TARGET=$(uname -m | sed s/arm64/aarch64/)-unknown-linux-musl
+sdo build
+docker build --file Dockerfile --tag askamastar-example dist
+"""
+
+[tasks.up]
+description = "Build the image and run it as it is deployed, on 127.0.0.1:3000"
+run = ["mise run image", "docker compose up"]
+# sdo-new: end
+# sdo-new: static-container
 
 [tasks.image]
 description = "Build the site, and an image that serves it"

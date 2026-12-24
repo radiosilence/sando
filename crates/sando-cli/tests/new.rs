@@ -31,6 +31,13 @@ fn a_site_is_written_that_sdo_accepts() {
         ],
         &[
             "new",
+            "shop-image",
+            "--template=askamastar",
+            "--deploy=container",
+            "--state=redis",
+        ],
+        &[
+            "new",
             "worker-shop",
             "--template=askamastar",
             "--deploy=workers",

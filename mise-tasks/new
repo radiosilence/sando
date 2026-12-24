@@ -15,12 +15,16 @@
 #
 # An application is run, two of them for the one on Valkey, and the Worker in
 # Cloudflare's local runtime; a page of it that is open has to be told what is
-# added. Nothing is uploaded.
+# added, and what two are asked to count at once is counted once. Nothing is
+# uploaded.
+#
+# Images are built and run where Docker is, but for a pull request, which builds
+# none.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root=$PWD
-[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-workers static-files static-container static-workers
+[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-container askamastar-workers static-files static-container static-workers
 cargo build --quiet --locked -p sando-cli
 sdo=$root/target/debug/sdo
 export WRANGLER_SEND_METRICS=false
@@ -96,6 +100,30 @@ check_list() {
   curl -fs --max-time 5 -D- -o /dev/null "$first$css" | grep -qi immutable || fail "the stylesheet is not cached"
 }
 
+# Things ticked and then bought through both addresses at once are counted once.
+check_count() {
+  local first=$1 second=$2 before after ids id pressed=()
+  count() { page "$1" | grep -o '[0-9]* bought so far' | tr -dc 0-9; }
+  before=$(count "$first")
+  for id in 1 2 3 4 5; do curl -fs --max-time 5 -o /dev/null -d "title=Thing" "$second/items"; done
+  ids=$(page "$first" | awk -F'"' '/id="item-/ { id = substr($2, 6) } />Thing</ { print id }')
+  [ "$(wc -w <<< "$ids")" -eq 5 ] || fail "what is added through one is not on the other" || return 1
+  for id in $ids; do curl -fs --max-time 5 -o /dev/null -d done=true "$first/items/$id/tick"; done
+  for _ in 1 2 3 4 5 6; do
+    curl -fs --max-time 5 -o /dev/null -X POST "$first/bought" & pressed+=($!)
+    curl -fs --max-time 5 -o /dev/null -X POST "$second/bought" & pressed+=($!)
+  done
+  wait "${pressed[@]}" || fail "nothing can be bought" || return 1
+  after=$(count "$second")
+  [ "$after" -eq $((before + 5)) ] || fail "5 were bought and $((after - before)) counted"
+}
+
+# Whether images are built here.
+images() {
+  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then return 1; fi
+  docker info > /dev/null 2>&1 || { echo "docker is not running, so no image was built" >&2; return 1; }
+}
+
 # Every page, in dist/.
 check_pages() {
   local file
@@ -109,27 +137,42 @@ check() {
   case $1 in
     askamastar-binary)
       serve_binary "$1" 20347
-      check_list http://127.0.0.1:20347 http://127.0.0.1:20347
+      check_list http://127.0.0.1:20347 http://127.0.0.1:20347 &&
+        check_count http://127.0.0.1:20347 http://127.0.0.1:20347
       ;;
     askamastar-redis)
       serve mise exec -- valkey-server --bind 127.0.0.1 --port 20350 --save ''
       serve_binary "$1" 20348
       serve_binary "$1" 20349
-      check_list http://127.0.0.1:20348 http://127.0.0.1:20349
+      check_list http://127.0.0.1:20348 http://127.0.0.1:20349 &&
+        check_count http://127.0.0.1:20348 http://127.0.0.1:20349
+      ;;
+    askamastar-container)
+      images || return 0
+      mise run image > "$work/served.log" 2>&1 || fail "the image did not build" || return 1
+      compose() { PORT=20352 docker compose --project-name sdo-new "$@" >> "$work/served.log" 2>&1; }
+      local told=0
+      compose up --detach || told=1
+      # Twice, since which of the two servers answers is the proxy's to choose.
+      for _ in 1 2; do
+        [ $told -ne 0 ] || check_list http://127.0.0.1:20352 http://127.0.0.1:20352 || told=1
+        [ $told -ne 0 ] || check_count http://127.0.0.1:20352 http://127.0.0.1:20352 || told=1
+      done
+      compose logs || true
+      compose down --volumes
+      return $told
       ;;
     askamastar-workers)
       serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20351
-      check_list http://127.0.0.1:20351 http://127.0.0.1:20351
+      check_list http://127.0.0.1:20351 http://127.0.0.1:20351 &&
+        check_count http://127.0.0.1:20351 http://127.0.0.1:20351
       ;;
     static-files) check_pages && grep -q -i content-security-policy dist/_headers ;;
     static-container)
       check_pages || return 1
       [ ! -f dist/_headers ] || fail "_headers would be served as a page" || return 1
-      if docker info > /dev/null 2>&1; then
-        mise run image > /dev/null 2>&1 || fail "the image did not build"
-      else
-        echo "docker is not running, so the image was not built" >&2
-      fi
+      images || return 0
+      mise run image > /dev/null 2>&1 || fail "the image did not build"
       ;;
     static-workers)
       check_pages && grep -q -i content-security-policy dist/_headers || return 1
@@ -142,7 +185,10 @@ failed=
 for site in "$@"; do
   echo "== $site" >&2
   chosen=(--template "${site%-*}" --deploy "${site##*-}")
-  [ "$site" != askamastar-redis ] || chosen=(--template askamastar --deploy binary --state redis)
+  case $site in
+    askamastar-redis) chosen=(--template askamastar --deploy binary --state redis) ;;
+    askamastar-container) chosen+=(--state redis) ;;
+  esac
   "$sdo" new "$work/$site" "${chosen[@]}" --no-git
   cd "$work/$site"
   cp "$root/Cargo.lock" .

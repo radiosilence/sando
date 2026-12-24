@@ -41,7 +41,7 @@ pub struct Options {
     /// How the site will be deployed.
     #[arg(long)]
     deploy: Option<Deploy>,
-    /// Where an application that is a binary keeps its state (default: memory).
+    /// Where an application that is a server keeps its state (default: memory).
     #[arg(long)]
     state: Option<State>,
     /// The cargo package's name (default: the directory's).
@@ -70,7 +70,8 @@ enum Deploy {
     Binary,
     /// dist/, for any host of static files (static).
     Files,
-    /// An image that serves dist/ with nano-web (static).
+    /// An image: the server and a compose.yaml that runs it, or dist/ served by
+    /// nano-web.
     Container,
     /// Cloudflare Workers: the application in a Durable Object, or the static
     /// site's files.
@@ -114,7 +115,7 @@ impl Template {
     /// How it can be deployed.
     fn deployments(self) -> &'static [Deploy] {
         match self {
-            Self::Askamastar => &[Deploy::Binary, Deploy::Workers],
+            Self::Askamastar => &[Deploy::Binary, Deploy::Container, Deploy::Workers],
             Self::Static => &[Deploy::Files, Deploy::Container, Deploy::Workers],
         }
     }
@@ -135,7 +136,11 @@ impl Deploy {
         match (self, template) {
             (Self::Binary, _) => ("One binary", "the server, with its assets inside"),
             (Self::Files, _) => ("Files", "dist/, for any static host"),
-            (Self::Container, _) => ("A container", "dist/, served by nano-web"),
+            (Self::Container, Template::Askamastar) => (
+                "Containers",
+                "the server in an image, and a compose.yaml that runs it",
+            ),
+            (Self::Container, Template::Static) => ("A container", "dist/, served by nano-web"),
             (Self::Workers, Template::Askamastar) => (
                 "Cloudflare Workers",
                 "in a Durable Object, which keeps its state",
@@ -151,7 +156,7 @@ struct Site {
     name: String,
     template: Template,
     deploy: Deploy,
-    /// Where a binary keeps its state. The other deployments leave no choice.
+    /// Where a server keeps its state. The other deployments leave no choice.
     state: Option<State>,
     /// Empty for a template that has no languages.
     locales: Vec<String>,
@@ -299,9 +304,12 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
         None => bail!("--deploy is needed: {}", names(deployments)),
     };
 
-    let state = match (deploy, options.state) {
-        (Deploy::Binary, Some(state)) => Some(state),
-        (Deploy::Binary, None) if asking => {
+    let server =
+        template == Template::Askamastar && matches!(deploy, Deploy::Binary | Deploy::Container);
+    let state = match options.state {
+        Some(state) if server => Some(state),
+        Some(_) => bail!("--state is for an askamastar site deployed as binary or container"),
+        None if server && asking => {
             let state = cliclack::select("Where does it keep its state?")
                 .item(
                     State::Memory,
@@ -312,9 +320,8 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
                 .interact()?;
             Some(state)
         }
-        (Deploy::Binary, None) => Some(State::Memory),
-        (_, None) => None,
-        (_, Some(_)) => bail!("--state is for --deploy binary"),
+        None if server => Some(State::Memory),
+        None => None,
     };
 
     let locales = match (template, options.locales) {

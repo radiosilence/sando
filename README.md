@@ -23,15 +23,15 @@ sdo new pages --template static --deploy files --locales en-GB,fr-FR
 
 | Template | What it is | `--deploy` |
 |---|---|---|
-| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
+| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`container`: an image of that file alone, and a `compose.yaml` that runs it<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
 | `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web<br>`workers`: static assets on Cloudflare Workers |
 
 Where an application keeps its state follows from how it runs, since each open page has to be told of a change wherever it was made:
 
 | It runs as | Its state is in | Flags |
 |---|---|---|
-| One process | Memory, or whatever the site puts in its place | `--deploy binary` |
-| Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | `--deploy binary --state redis` |
+| One process | Memory, or whatever the site puts in its place | `--deploy binary` or `container` |
+| Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | the same with `--state redis` |
 | A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
 
 Either template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.

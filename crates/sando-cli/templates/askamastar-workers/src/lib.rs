@@ -38,6 +38,7 @@ pub fn router(app: App) -> Router {
         .handle(list::add)
         .handle(list::tick)
         .handle(list::remove)
+        .handle(list::buy)
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())

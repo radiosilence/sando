@@ -23,10 +23,19 @@ const DONE: &str = "askamastar-example:done";
 /// The last id given.
 const LAST: &str = "askamastar-example:last";
 
+/// How many things have been bought.
+const BOUGHT: &str = "askamastar-example:bought";
+
 /// Marks an item as done if it is still on the list, which somebody else may
 /// have taken it off.
 const TICK: &str = "if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 \
                     then redis.call('SADD', KEYS[2], ARGV[1]) end";
+/// Takes what is done off the list and counts it. Redis runs a script as one
+/// step, so two processes that are asked at once count nothing twice.
+const BUY: &str = "for _, id in ipairs(redis.call('SMEMBERS', KEYS[2])) do \
+                     redis.call('INCRBY', KEYS[3], redis.call('HDEL', KEYS[1], id)) \
+                   end \
+                   redis.call('DEL', KEYS[2])";
 
 #[derive(Clone)]
 pub struct Item {
@@ -77,6 +86,12 @@ impl Items {
         Ok(items)
     }
 
+    /// How many things have been bought.
+    pub async fn bought(&self) -> Result<u32, Error> {
+        let bought: Option<u32> = self.redis.clone().get(BOUGHT).await?;
+        Ok(bought.unwrap_or_default())
+    }
+
     /// Every change to the list, for a page that shows it.
     pub fn changes(&self) -> Changes {
         self.topics.follow([Topic::List])
@@ -112,6 +127,19 @@ impl Items {
             .atomic()
             .hdel(TITLES, id)
             .srem(DONE, id)
+            .query_async(&mut self.redis.clone())
+            .await?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Takes what is done off the list, counting each thing once however many
+    /// ask for it.
+    pub async fn buy(&self) -> Result<(), Error> {
+        let () = redis::cmd("EVAL")
+            .arg(BUY)
+            .arg(3)
+            .arg(&[TITLES, DONE, BOUGHT])
             .query_async(&mut self.redis.clone())
             .await?;
         self.changed();

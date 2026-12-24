@@ -23,7 +23,7 @@ mise run check   # formatting, lints, templates and tests
 | `src/worker.rs` | The site on Cloudflare: all of it in one Durable Object |
 <!-- sdo-new: end -->
 | `src/lib.rs` | The router, and the headers every response carries |
-<!-- sdo-new: binary -->
+<!-- sdo-new: binary container -->
 | `src/main.rs` | The server: its limits, and how it stops |
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
@@ -42,6 +42,12 @@ SANDO_ADDR=0.0.0.0:3000 dist/askamastar-example
 ```
 
 It is built for the machine it is built on. `CARGO_BUILD_TARGET=x86_64-unknown-linux-musl mise run build` makes one that runs on any x86-64 Linux, given that target and a linker for it.
+
+<!-- sdo-new: end -->
+<!-- sdo-new: container -->
+`mise run up` builds the server for Linux, puts it in an image of its own (`Dockerfile`) and runs `compose.yaml` on <http://127.0.0.1:3000>, or on the port that `PORT` names. It needs Docker or OrbStack.
+
+To run it elsewhere, push the image to a registry, name it there in `compose.yaml`, and copy that one file. `mise run image` builds for the kind of processor that this machine has.
 
 <!-- sdo-new: end -->
 <!-- sdo-new: memory -->

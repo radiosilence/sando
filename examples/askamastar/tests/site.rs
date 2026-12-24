@@ -36,6 +36,18 @@ async fn get(site: &Router, path: &str) -> Response {
     ask(site, request.expect("a request")).await
 }
 
+async fn post(site: &Router, path: &str, form: String) -> StatusCode {
+    let request = Request::post(path)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(form.into());
+    ask(site, request.expect("a request")).await.status()
+}
+
+async fn page(site: &Router) -> String {
+    let page = to_bytes(get(site, "/").await.into_body(), usize::MAX).await;
+    String::from_utf8(page.expect("the page").to_vec()).expect("text")
+}
+
 #[tokio::test]
 async fn every_response_carries_the_security_headers() {
     let (site, _published) = site().await;
@@ -58,24 +70,34 @@ async fn every_response_carries_the_security_headers() {
 #[tokio::test]
 async fn what_is_added_is_on_the_list() {
     let (site, _published) = site().await;
-    let request = Request::post("/items")
-        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body("title=Coffee".into());
-    let added = ask(&site, request.expect("a request")).await;
-    assert_eq!(added.status(), StatusCode::SEE_OTHER);
+    let added = post(&site, "/items", "title=Coffee".to_owned()).await;
+    assert_eq!(added, StatusCode::SEE_OTHER);
 
-    let page = to_bytes(get(&site, "/").await.into_body(), usize::MAX).await;
-    let page = String::from_utf8(page.expect("the page").to_vec()).expect("text");
+    let page = page(&site).await;
     assert!(page.contains("Coffee"), "{page}");
 
     for (length, status) in [
         (101, StatusCode::UNPROCESSABLE_ENTITY),
         (100_000, StatusCode::PAYLOAD_TOO_LARGE),
     ] {
-        let request = Request::post("/items")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(format!("title={}", "x".repeat(length)).into());
-        let refused = ask(&site, request.expect("a request")).await;
-        assert_eq!(refused.status(), status, "{length} characters");
+        let refused = post(&site, "/items", format!("title={}", "x".repeat(length))).await;
+        assert_eq!(refused, status, "{length} characters");
     }
+}
+
+#[tokio::test]
+async fn what_is_ticked_is_bought_once() {
+    let (site, _published) = site().await;
+    post(&site, "/items", "title=Tea".to_owned()).await;
+    let shown = page(&site).await;
+    let (before, _) = shown.split_once("Tea").expect("it is on the list");
+    let (_, id) = before.rsplit_once("id=\"item-").expect("its row");
+    let (id, _) = id.split_once('"').expect("its id");
+    post(&site, &format!("/items/{id}/tick"), "done=true".to_owned()).await;
+
+    let press = || post(&site, "/bought", String::new());
+    tokio::join!(press(), press(), press());
+    let shown = page(&site).await;
+    assert!(shown.contains("1 bought so far"), "{shown}");
+    assert!(!shown.contains("Tea"), "{shown}");
 }

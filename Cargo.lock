@@ -82,8 +82,9 @@ dependencies = [
 
 [[package]]
 name = "askama_datastar"
-version = "0.3.3"
-source = "git+https://github.com/radiosilence/askama-datastar?rev=175962c#175962c941f173d1e6ff0c2e376fd50def058290"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ee440fbd576031c6347de1262ce6204e9c2bcc0f5af172f28b1be3dcf2f0f82"
 dependencies = [
  "askama",
  "axum",
@@ -160,8 +161,9 @@ dependencies = [
 
 [[package]]
 name = "askamastar"
-version = "0.5.0"
-source = "git+https://github.com/radiosilence/askamastar?rev=6600a55#6600a55c9af008339c795218cc78de4c57079e5b"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce6e47c2289601556357a19572bed9840c034c02845dcee18b76454e9be74b08"
 dependencies = [
  "askama",
  "askama_datastar",
@@ -203,8 +205,9 @@ dependencies = [
 
 [[package]]
 name = "askamastar-macros"
-version = "0.5.0"
-source = "git+https://github.com/radiosilence/askamastar?rev=6600a55#6600a55c9af008339c795218cc78de4c57079e5b"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13bdcaaf04973efd9fcb774dcdeb6106532b864d24fa173b847771e397ec46ac"
 dependencies = [
  "proc-macro2",
  "quote",
