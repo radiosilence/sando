@@ -665,10 +665,8 @@ fn merge(whole: &mut dyn TableLike, more: &dyn TableLike) {
             }
             (Some(there), item) if there.is_array() && item.is_array() => {
                 if let (Some(there), Some(more)) = (there.as_array_mut(), item.as_array()) {
-                    // `extend` would put no space between them.
-                    for value in more {
-                        there.push(value.clone());
-                    }
+                    let spaced = |value: &Value| value.clone().decorated(" ", "");
+                    there.extend(more.iter().map(spaced));
                 }
             }
             (Some(there), item) if there.is_table_like() && item.is_table_like() => {
