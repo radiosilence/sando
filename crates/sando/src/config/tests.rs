@@ -393,6 +393,45 @@ fn the_app_is_a_package_or_a_command() {
 }
 
 #[test]
+fn arguments_are_for_a_package() {
+    let dir = site("[app]\npackage = \"hello\"\nargs = [\"--headless\"]\n", &[]);
+    let project = load(dir.path()).expect("a package with arguments");
+    assert_eq!(
+        project.launch,
+        Launch::Cargo {
+            package: "hello".into(),
+            bin: None,
+            args: vec!["--headless".into()],
+        }
+    );
+
+    let dir = site("[app]\ncommand = \"./serve\"\nargs = [\"-v\"]\n", &[]);
+    let error = load(dir.path()).expect_err("a command has its own arguments");
+    assert!(error.contains("app.args"), "{error}");
+}
+
+#[test]
+fn instances_overlap_unless_the_site_says_not() {
+    let dir = site("[app]\npackage = \"hello\"\n", &[]);
+    assert!(load(dir.path()).expect("no [dev]").config.dev.overlap);
+
+    let dir = site("[app]\npackage = \"hello\"\n\n[dev]\nwatch = []\n", &[]);
+    assert!(
+        load(dir.path())
+            .expect("a [dev] without it")
+            .config
+            .dev
+            .overlap
+    );
+
+    let dir = site(
+        "[app]\npackage = \"hello\"\n\n[dev]\noverlap = false\n",
+        &[],
+    );
+    assert!(!load(dir.path()).expect("turned off").config.dev.overlap);
+}
+
+#[test]
 fn ext_is_passed_through_and_read_by_the_app() {
     #[derive(Debug, serde::Deserialize)]
     #[serde(deny_unknown_fields)]

@@ -1,0 +1,1 @@
+- **`[app].args` gives the package's binary its arguments,** in `sdo dev`, `sdo serve` and `sdo build`.

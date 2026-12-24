@@ -34,7 +34,8 @@ pub const PROBE_INTERVAL: Duration = Duration::from_millis(50);
 /// A built app, ready to start.
 #[derive(Clone)]
 pub enum Program {
-    Binary(PathBuf),
+    /// A binary and its arguments.
+    Binary(PathBuf, Vec<String>),
     Shell(String),
 }
 
@@ -56,8 +57,9 @@ struct Target {
 /// Builds the app in release mode.
 pub fn build(project: &Project) -> anyhow::Result<Program> {
     match &project.launch {
-        Launch::Cargo { package, bin } => {
-            cargo_build(&project.root, package, bin.as_deref()).map(Program::Binary)
+        Launch::Cargo { package, bin, args } => {
+            let binary = cargo_build(&project.root, package, bin.as_deref())?;
+            Ok(Program::Binary(binary, args.clone()))
         }
         Launch::Command { command, build } => {
             if let Some(build) = build {
@@ -229,7 +231,11 @@ impl Started {
         assets: &Path,
     ) -> anyhow::Result<Self> {
         let mut command = match program {
-            Program::Binary(path) => Command::new(path),
+            Program::Binary(path, args) => {
+                let mut command = Command::new(path);
+                command.args(args);
+                command
+            }
             Program::Shell(script) => {
                 let mut command = Command::new("sh");
                 command.arg("-c").arg(script);

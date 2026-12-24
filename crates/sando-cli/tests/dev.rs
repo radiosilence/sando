@@ -12,7 +12,7 @@
 //! into `target/e2e`, as the other end-to-end tests do, because the test's
 //! own cargo holds the workspace's target directory.
 
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -448,4 +448,207 @@ fn dev_patches_and_restarts_an_app_it_does_not_build() {
         page.contains("Hello from an edited template"),
         "the restarted app serves the edit: {page}"
     );
+}
+
+/// `sdo dev` on an app that cannot run beside itself.
+struct Alone {
+    sdo: Guard,
+    lines: mpsc::Receiver<String>,
+    addr: SocketAddr,
+    dir: tempfile::TempDir,
+}
+
+impl Alone {
+    /// Starts it, and returns once it serves.
+    fn start(command: &str) -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::write(
+            dir.path().join("Sando.toml"),
+            format!("[app]\ncommand = {command:?}\n\n[dev]\noverlap = false\n"),
+        )
+        .expect("writing Sando.toml");
+        std::fs::create_dir(dir.path().join("pages")).expect("creating pages/");
+        let addr = free_addr();
+        edit(dir.path(), "before");
+        std::fs::write(dir.path().join("starts"), "yes").expect("writing what lets it start");
+        let mut sdo = Guard(
+            Command::new(env!("CARGO_BIN_EXE_sdo"))
+                .args(["dev", "--addr", &addr.to_string()])
+                .current_dir(dir.path())
+                .stdin(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("starting sdo"),
+        );
+        let stderr = sdo.0.stderr.take().expect("sdo's stderr");
+        let (send, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                eprintln!("{line}");
+                send.send(line).ok();
+            }
+        });
+        line(&lines, "Serving http://", CHANGE_TIMEOUT);
+        Self {
+            sdo,
+            lines,
+            addr,
+            dir,
+        }
+    }
+
+    fn page(&self) -> String {
+        let (code, page) = get(self.addr, "/", &[]);
+        assert_eq!(code, 200, "{page}");
+        page
+    }
+}
+
+fn edit(site: &Path, text: &str) {
+    let page = format!("<!doctype html><p>{text}</p>");
+    std::fs::write(site.join("pages/index.html"), page).expect("writing the page");
+}
+
+#[test]
+fn dev_stops_an_app_that_cannot_run_beside_itself_before_starting_the_next() {
+    let app = Alone::start(
+        &Stub {
+            dir: "pages",
+            hold: Some(free_addr()),
+            ..Stub::default()
+        }
+        .command(),
+    );
+    // Whoever asks while neither is running is answered by the next.
+    let (stop, stopped) = mpsc::channel::<()>();
+    let addr = app.addr;
+    let asking = std::thread::spawn(move || {
+        let mut codes = Vec::new();
+        while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
+            codes.push(get(addr, "/", &[]).0);
+            // Each request takes a port, and the system has only so many.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        codes
+    });
+    edit(app.dir.path(), "after");
+    line(&app.lines, "Rebuilt in", CHANGE_TIMEOUT);
+    stop.send(()).expect("the asking thread");
+    let codes = asking.join().expect("every request is answered");
+    assert!(codes.iter().all(|code| *code == 200), "{codes:?}");
+    assert!(app.page().contains("<p>after</p>"));
+}
+
+#[test]
+fn dev_waits_for_what_a_crashed_app_left_before_starting_the_next() {
+    // Something it started holds what only one can, and takes a second to go.
+    // Outside the site, where a change would have the app started again.
+    let held = tempfile::tempdir().expect("a temporary directory");
+    let (lock, pid) = (held.path().join("lock"), held.path().join("pid"));
+    let (lock, shown) = (lock.display(), pid.display());
+    let left = format!(
+        "(trap 'sleep 1; rmdir {lock}; exit' TERM; trap '' INT; while :; do sleep 0.1; done) &"
+    );
+    let app = Stub {
+        dir: "pages",
+        ..Stub::default()
+    };
+    let app = Alone::start(&format!(
+        "mkdir {lock} || exit 1; {left} echo $$ > {shown}; {}",
+        app.command()
+    ));
+    let pid = std::fs::read_to_string(&pid).expect("its pid");
+    let killed = Command::new("kill").args(["-9", pid.trim()]).status();
+    assert!(killed.expect("running kill").success());
+    line(&app.lines, "The app exited", CHANGE_TIMEOUT);
+    edit(app.dir.path(), "after");
+    line(&app.lines, "Serving http://", CHANGE_TIMEOUT);
+    assert!(app.page().contains("<p>after</p>"));
+}
+
+#[test]
+fn dev_closes_the_event_streams_an_app_waits_for_as_it_stops() {
+    let app = Alone::start(
+        &Stub {
+            dir: "pages",
+            hold: Some(free_addr()),
+            drain: true,
+            ..Stub::default()
+        }
+        .command(),
+    );
+    let mut stream = std::net::TcpStream::connect(app.addr).expect("connecting");
+    write!(stream, "GET /events HTTP/1.1\r\nHost: {}\r\n\r\n", app.addr).expect("asking");
+    let mut events = BufReader::new(stream).lines();
+    assert!(events.any(|line| line.is_ok_and(|line| line == "data: here")));
+
+    let began = Instant::now();
+    edit(app.dir.path(), "after");
+    line(&app.lines, "Rebuilt in", CHANGE_TIMEOUT);
+    // It would be told again after five seconds, and killed after ten.
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(app.page().contains("<p>after</p>"));
+}
+
+#[test]
+fn dev_waits_for_all_that_an_app_started_before_starting_the_next() {
+    let server = Stub {
+        dir: "pages",
+        hold: Some(free_addr()),
+        drain: true,
+        ..Stub::default()
+    }
+    .command();
+    // The launcher is gone at once, and its server is still stopping.
+    let app = Alone::start(&format!("trap 'exit 0' INT; ({server}) & wait"));
+    edit(app.dir.path(), "after");
+    line(&app.lines, "Rebuilt in", CHANGE_TIMEOUT);
+    assert!(app.page().contains("<p>after</p>"));
+}
+
+#[test]
+fn dev_leaves_nothing_running_when_it_ends_during_a_swap() {
+    let hold = free_addr();
+    let mut app = Alone::start(
+        &Stub {
+            dir: "pages",
+            hold: Some(hold),
+            drain: true,
+            ..Stub::default()
+        }
+        .command(),
+    );
+    edit(app.dir.path(), "after");
+    line(&app.lines, "Changed", CHANGE_TIMEOUT);
+    // The old one is by now taking its time to stop.
+    std::thread::sleep(stub::LINGER / 3);
+    Command::new("kill")
+        .args(["-INT", &app.sdo.0.id().to_string()])
+        .status()
+        .expect("stopping sdo");
+    app.sdo.0.wait().expect("sdo ends");
+    TcpListener::bind(hold).expect("nothing holds the address any more");
+}
+
+#[test]
+fn dev_builds_a_fix_without_waiting_for_an_app_that_never_answers() {
+    let server = Stub {
+        dir: "pages",
+        ..Stub::default()
+    }
+    .command();
+    let app = Alone::start(&format!("grep -q yes starts || exec sleep 120; {server}"));
+    let starts = app.dir.path().join("starts");
+    std::fs::write(&starts, "no").expect("breaking the start");
+    line(&app.lines, "Changed", CHANGE_TIMEOUT);
+    std::thread::sleep(Duration::from_secs(1));
+
+    let began = Instant::now();
+    std::fs::write(&starts, "yes").expect("fixing the start");
+    // Asked while nothing serves, so answered by the next that does.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(app.page().contains("<p>before</p>"));
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(20), "{took:?}");
 }

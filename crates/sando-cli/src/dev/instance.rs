@@ -7,6 +7,7 @@
 //! app that fails to start shows why in the page as well as the terminal.
 
 use std::collections::{HashSet, VecDeque};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::Stdio;
@@ -16,14 +17,14 @@ use std::time::Duration;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
+use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::Failure;
 use crate::app::{PROBE_INTERVAL, Program, READY_TIMEOUT, probe};
 
-/// How long an instance being replaced has after each signal before the
-/// next. Nothing waits on it, but a test harness or a terminal does.
+/// How long a process group has after each signal before the next.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many lines of the app's output are kept for the page.
@@ -48,32 +49,73 @@ pub struct Instance {
 /// commands), so that what is still running when `sdo dev` exits is stopped
 /// too.
 #[derive(Clone, Default)]
-pub struct Groups(Arc<Mutex<HashSet<Pid>>>);
+pub struct Groups(Arc<Mutex<Started>>);
+
+#[derive(Default)]
+struct Started {
+    running: HashSet<Pid>,
+    /// Whether `sdo dev` is exiting, after which nothing starts.
+    closed: bool,
+}
 
 impl Groups {
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<Pid>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Started> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn add(&self, group: Pid) {
-        self.lock().insert(group);
+    /// Starts `command` as a group of its own.
+    pub fn spawn(&self, command: &mut Command) -> io::Result<(Child, Pid)> {
+        // Held until the group is in the set, so that one is never started
+        // unseen as the rest are stopped.
+        let mut started = self.lock();
+        if started.closed {
+            return Err(io::Error::other("sdo is exiting"));
+        }
+        let child = command.process_group(0).spawn()?;
+        let group = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .map(Pid::from_raw)
+            .ok_or_else(|| io::Error::other("it exited as it started"))?;
+        started.running.insert(group);
+        Ok((child, group))
     }
 
     pub fn remove(&self, group: Pid) {
-        self.lock().remove(&group);
+        self.lock().running.remove(&group);
     }
 
-    /// SIGTERM to each group left.
-    pub fn kill(&self) {
-        for group in self.lock().drain() {
-            signal_group(group, Signal::SIGTERM);
+    /// Stops each group left, and lets no other start.
+    pub async fn stop(&self) {
+        let left: Vec<_> = {
+            let mut started = self.lock();
+            started.closed = true;
+            started.running.drain().collect()
+        };
+        stop(&left).await;
+    }
+}
+
+/// SIGTERM to each of `groups`, and SIGKILL if any of their processes is still
+/// there after [`STOP_TIMEOUT`]. Returns once none is.
+pub async fn stop(groups: &[Pid]) {
+    for signal in [Signal::SIGTERM, Signal::SIGKILL] {
+        for group in groups {
+            signal_group(*group, signal);
+        }
+        let deadline = Instant::now() + STOP_TIMEOUT;
+        while Instant::now() < deadline {
+            if !groups.iter().any(|group| killpg(*group, None).is_ok()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 }
 
 impl Instance {
     /// Starts the app on a free loopback port and waits for `ready` to
-    /// answer 200.
+    /// answer 200, or for `abandoned` to be set.
     pub async fn start(
         root: &Path,
         program: &Program,
@@ -81,15 +123,20 @@ impl Instance {
         ready: &str,
         label: &str,
         groups: Groups,
+        abandoned: &watch::Receiver<bool>,
     ) -> Result<Self, Failure> {
         let failed = |title: String, detail: String| Failure { title, detail };
         let addr = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .and_then(|listener| listener.local_addr())
             .map_err(|e| failed(format!("Finding a free port: {e}"), String::new()))?;
         let mut command = match program {
-            Program::Binary(path) => tokio::process::Command::new(path),
+            Program::Binary(path, args) => {
+                let mut command = Command::new(path);
+                command.args(args);
+                command
+            }
             Program::Shell(script) => {
-                let mut command = tokio::process::Command::new("sh");
+                let mut command = Command::new("sh");
                 command.arg("-c").arg(script);
                 command
             }
@@ -100,17 +147,10 @@ impl Instance {
             .env("SANDO_ASSETS", assets)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let mut child = command
-            .spawn()
+            .stderr(Stdio::piped());
+        let (mut child, group) = groups
+            .spawn(&mut command)
             .map_err(|e| failed(format!("Starting the app: {e}"), String::new()))?;
-        let group = child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .map(Pid::from_raw)
-            .ok_or_else(|| failed("The app exited as it started".into(), String::new()))?;
-        groups.add(group);
         let output = Tail::default();
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
@@ -139,7 +179,7 @@ impl Instance {
             readers,
             groups,
         };
-        match instance.wait_ready(ready).await {
+        match instance.wait_ready(ready, abandoned).await {
             Ok(()) => Ok(instance),
             Err(title) => {
                 let detail = instance.last_words().await;
@@ -149,9 +189,16 @@ impl Instance {
         }
     }
 
-    async fn wait_ready(&self, ready: &str) -> Result<(), String> {
+    async fn wait_ready(
+        &self,
+        ready: &str,
+        abandoned: &watch::Receiver<bool>,
+    ) -> Result<(), String> {
         let deadline = Instant::now() + READY_TIMEOUT;
         loop {
+            if *abandoned.borrow() {
+                return Err(format!("The app changed before {ready} answered"));
+            }
             if let Some(how) = self.exited.borrow().clone() {
                 return Err(format!("The app exited ({how}) before {ready} answered"));
             }
@@ -197,7 +244,8 @@ impl Instance {
     }
 
     /// Stops the app: `first` to its group, then SIGTERM and SIGKILL for one
-    /// that does not stop, and SIGTERM to whatever it left in its group.
+    /// that does not stop, and the same to whatever it left in its group, which
+    /// may be what holds its port. Returns once nothing is left.
     /// An instance being replaced gets SIGINT first, which skips a drain:
     /// nothing routes to it any more.
     pub async fn stop(mut self, first: Signal) {
@@ -208,7 +256,7 @@ impl Instance {
                 break;
             }
         }
-        signal_group(self.group, Signal::SIGTERM);
+        stop(&[self.group]).await;
         self.groups.remove(self.group);
     }
 }

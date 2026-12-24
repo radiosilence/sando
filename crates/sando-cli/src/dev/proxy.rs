@@ -25,7 +25,7 @@ use http_body_util::BodyExt as _;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::literal::{self, Patch};
 use super::{Failure, page};
@@ -51,10 +51,28 @@ struct Status {
     config: Option<Failure>,
 }
 
+/// The app being stopped before the instance that replaces it starts.
+#[derive(Default)]
+struct Swap {
+    under_way: bool,
+    /// How many there have been.
+    count: u64,
+}
+
+/// An instance a request was sent to. The one after a swap can be given the
+/// port of the one before it, so the address alone does not tell them apart.
+#[derive(Clone, Copy, PartialEq)]
+struct Upstream {
+    addr: SocketAddr,
+    swaps: u64,
+}
+
 /// What the proxy and the session share.
 pub struct Shared {
     /// The instance serving, if any.
     upstream: RwLock<Option<SocketAddr>>,
+    /// Requests that come during one wait for it to end.
+    swap: watch::Sender<Swap>,
     /// Literal template edits applied to documents until the rebuild.
     patches: RwLock<Vec<Patch>>,
     status: Mutex<Status>,
@@ -74,6 +92,7 @@ impl Shared {
             .unwrap_or_default();
         Self {
             upstream: RwLock::new(None),
+            swap: watch::Sender::default(),
             patches: RwLock::new(Vec::new()),
             status: Mutex::new(Status::default()),
             nonce,
@@ -121,6 +140,38 @@ impl Shared {
             .upstream
             .write()
             .unwrap_or_else(PoisonError::into_inner) = addr;
+    }
+
+    /// The app is being stopped for the instance that replaces it.
+    pub fn swapping(&self) {
+        self.swap.send_modify(|swap| {
+            swap.under_way = true;
+            swap.count += 1;
+        });
+        self.set_upstream(None);
+        self.set_patches(Vec::new());
+    }
+
+    /// The instance serving, once a swap under way has ended.
+    async fn settled(&self) -> Option<Upstream> {
+        let mut swap = self.swap.subscribe();
+        loop {
+            let swaps = swap.wait_for(|swap| !swap.under_way).await.ok()?.count;
+            let addr = self.upstream();
+            // Another may have begun since.
+            if self.swap.borrow().count == swaps {
+                return addr.map(|addr| Upstream { addr, swaps });
+            }
+        }
+    }
+
+    /// Resolves once `upstream` is being stopped for the instance that
+    /// replaces it.
+    fn replaced(&self, upstream: Upstream) -> impl Future<Output = ()> + Send + use<> {
+        let mut swap = self.swap.subscribe();
+        async move {
+            let _ = swap.wait_for(|swap| swap.count != upstream.swaps).await;
+        }
     }
 
     /// Replaces the patches, saying whether they changed.
@@ -174,6 +225,7 @@ impl Shared {
             status.building = false;
             status.failure = None;
         });
+        self.swap.send_modify(|swap| swap.under_way = false);
     }
 
     /// A build or the app failed. Whatever was serving still is.
@@ -182,6 +234,7 @@ impl Shared {
             status.building = false;
             status.failure = Some(failure);
         });
+        self.swap.send_modify(|swap| swap.under_way = false);
     }
 
     fn failing(&self) -> bool {
@@ -275,7 +328,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         .map(str::to_owned);
     let target = raw.clone().unwrap_or_else(|| path_and_query.clone());
 
-    let Some(upstream) = shared.upstream() else {
+    let Some(mut upstream) = shared.settled().await else {
         let (title, message) = if !shared.failing() {
             (
                 "Starting",
@@ -323,7 +376,7 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
         && !upgrade;
     let again = resendable.then(|| (parts.method.clone(), parts.headers.clone()));
 
-    let Ok(uri) = format!("http://{upstream}{target}").parse::<Uri>() else {
+    let Ok(uri) = format!("http://{}{target}", upstream.addr).parse::<Uri>() else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     parts.uri = uri;
@@ -334,13 +387,17 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     {
         Ok(response) => response,
         Err(error) => {
-            let retry = again.zip(shared.upstream().filter(|now| *now != upstream));
-            let resent = match retry {
+            let now = match &again {
+                Some(_) => shared.settled().await.filter(|now| *now != upstream),
+                None => None,
+            };
+            let resent = match again.zip(now) {
                 Some(((method, headers), now)) => {
                     let mut request = Request::new(Body::empty());
                     *request.method_mut() = method;
                     *request.headers_mut() = headers;
-                    match format!("http://{now}{target}").parse::<Uri>() {
+                    upstream = now;
+                    match format!("http://{}{target}", now.addr).parse::<Uri>() {
                         Ok(uri) => *request.uri_mut() = uri,
                         Err(_) => return StatusCode::BAD_REQUEST.into_response(),
                     }
@@ -364,12 +421,16 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
     if let Some(downstream) = downstream
         && response.status() == StatusCode::SWITCHING_PROTOCOLS
     {
+        let replaced = shared.replaced(upstream);
         let upstream = hyper::upgrade::on(&mut response);
         tokio::spawn(async move {
             if let (Ok(downstream), Ok(upstream)) = (downstream.await, upstream.await) {
                 let (mut downstream, mut upstream) =
                     (TokioIo::new(downstream), TokioIo::new(upstream));
-                let _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream).await;
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut downstream, &mut upstream) => {}
+                    () = replaced => {}
+                }
             }
         });
         let (parts, _) = response.into_parts();
@@ -463,7 +524,42 @@ async fn forward(State(shared): State<Arc<Shared>>, request: Request) -> Respons
             .into_response();
     }
 
+    let live = parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"));
+    if live {
+        let body = until(body.into_data_stream(), shared.replaced(upstream));
+        return Response::from_parts(parts, body);
+    }
     Response::from_parts(parts, Body::new(body))
+}
+
+/// An event stream until the app that sends it is `replaced`, and then an
+/// error, on which the page asks again as it does when an app is gone. An app
+/// that stops gracefully waits for its streams to close, and the next instance
+/// waits for it.
+fn until<E>(
+    events: impl Stream<Item = Result<bytes::Bytes, E>> + Send + Unpin + 'static,
+    replaced: impl Future<Output = ()> + Send + 'static,
+) -> Body
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let open = Some((events, Box::pin(replaced)));
+    Body::from_stream(stream::unfold(open, |open| async move {
+        let (mut events, mut replaced) = open?;
+        tokio::select! {
+            event = events.next() => {
+                Some((event?.map_err(axum::Error::new), Some((events, replaced))))
+            }
+            () = &mut replaced => {
+                let gone = std::io::Error::other("the app is being replaced");
+                Some((Err(axum::Error::new(gone)), None))
+            }
+        }
+    }))
 }
 
 /// Whether enough of a body has arrived for [`page::is_document`] to answer.

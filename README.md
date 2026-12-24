@@ -35,7 +35,7 @@ An app in another language uses them as [Other languages](#other-languages) desc
 
 ## Developing
 
-`sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
+`sdo dev` holds the port and runs the app on a private one behind it. On a change it builds and starts a new instance beside the running one and switches once the new one answers `[app].ready`, so a page never meets a refused connection, and a failed build or an app that fails to start leaves the last good one serving, with the error shown over the page. An app that cannot run beside itself, because it binds a second port, locks its data or signs in somewhere that allows it once, sets `[dev].overlap = false`: the old instance is stopped before the new one starts, its event streams and WebSockets are closed so that it need not wait for them, and requests wait in between. A build that fails still leaves the old one serving, but an app that fails to start leaves none. The design and the alternatives are in [#12](https://github.com/radiosilence/sando/issues/12).
 
 | Change | What happens |
 |---|---|
@@ -104,6 +104,7 @@ origin = "https://example.com"   # for canonical links and other URLs that leave
 [app]
 package = "hello"                # a cargo package, with `bin` when it has several;
 ready = "/healthz"               # or `command` (and `build`) for a server in any language
+args = ["--headless"]            # what the package's binary is run with
 
 [assets]
 dir = "assets"                   # copied into the staging directory
@@ -138,6 +139,7 @@ on = ["templates/**"]
 [dev]
 addr = "127.0.0.1:3000"
 watch = ["../docs"]              # read by the app, outside the site: restarts it on a change
+overlap = false                  # stop the running app before starting the next (default true)
 
 [ext.cv]                         # the app's own table
 source = "content/cv.typ"

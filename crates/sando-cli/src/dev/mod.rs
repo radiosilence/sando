@@ -24,6 +24,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context as _, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -95,6 +96,9 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
         dirty: true,
         restart: true,
         busy: false,
+        replacing: false,
+        stopping: None,
+        abandon: None,
         reload: false,
         running: HashSet::new(),
         pending: HashSet::new(),
@@ -452,6 +456,13 @@ struct Session {
     restart: bool,
     /// Whether a build or a start is under way.
     busy: bool,
+    /// Whether the instance starting replaces one stopped for it, or for one
+    /// given up on since.
+    replacing: bool,
+    /// Stops what one that crashed left behind.
+    stopping: Option<tokio::task::JoinHandle<()>>,
+    /// Set to give up on the instance starting.
+    abandon: Option<tokio::sync::watch::Sender<bool>>,
     /// Whether `Sando.toml` changed and is to be read again.
     reload: bool,
     /// Steps running, and those changed again meanwhile, by name: an index
@@ -524,7 +535,7 @@ impl Session {
             Ok(layout) => Arc::new(layout),
             Err(error) => return self.misconfigured(format!("{error:#}")),
         };
-        self.watching.stop();
+        self.watching.stop().await;
         match prepare(&project, &layout).await {
             Ok(()) => self.shared.assets_published(),
             Err(error) => {
@@ -638,9 +649,31 @@ impl Session {
                         let (project, layout) =
                             (Arc::clone(&self.project), Arc::clone(&self.layout));
                         let (jobs, groups) = (jobs.clone(), self.groups.clone());
+                        // An app that cannot run beside itself is stopped
+                        // before the new one starts.
+                        let (previous, stopping) = if project.config.dev.overlap {
+                            (None, None)
+                        } else {
+                            (self.current.take(), self.stopping.take())
+                        };
+                        if previous.is_some() {
+                            self.shared.swapping();
+                            self.basis = None;
+                        }
+                        self.replacing |= previous.is_some();
+                        let (abandon, abandoned) = tokio::sync::watch::channel(false);
+                        self.abandon = Some(abandon);
                         tokio::spawn(async move {
+                            if let Some(previous) = previous {
+                                previous.stop(Signal::SIGINT).await;
+                            }
+                            if let Some(stopping) = stopping {
+                                let _ = stopping.await;
+                            }
                             let label = match &project.launch {
-                                Launch::Cargo { package, bin } => bin.as_deref().unwrap_or(package),
+                                Launch::Cargo { package, bin, .. } => {
+                                    bin.as_deref().unwrap_or(package)
+                                }
                                 Launch::Command { .. } => "app",
                             };
                             let result = Instance::start(
@@ -650,6 +683,7 @@ impl Session {
                                 &project.config.app.ready,
                                 label,
                                 groups,
+                                &abandoned,
                             )
                             .await;
                             let _ = jobs.send(Done::Started {
@@ -669,8 +703,12 @@ impl Session {
                 started,
             } => {
                 self.busy = false;
+                let abandoned = self.abandon.take().is_some_and(|abandon| *abandon.borrow());
                 match result {
+                    // The build that follows is what the pages wait for.
+                    Err(_) if abandoned => {}
                     Err(failure) => {
+                        self.replacing = false;
                         status::error(&failure.title);
                         self.shared.failed(failure);
                     }
@@ -681,16 +719,17 @@ impl Session {
                         self.basis = Some(snapshot);
                         self.shared.serving();
                         let took = started.elapsed().as_secs_f64();
-                        match previous {
-                            None => status::say(
+                        if previous.is_some() || std::mem::take(&mut self.replacing) {
+                            let what = if compiled { "Rebuilt" } else { "Restarted" };
+                            status::say(what, format_args!("in {took:.2}s"));
+                        } else {
+                            status::say(
                                 "Serving",
                                 format_args!("http://{} (ready in {took:.2}s)", self.shown),
-                            ),
-                            Some(previous) => {
-                                let what = if compiled { "Rebuilt" } else { "Restarted" };
-                                status::say(what, format_args!("in {took:.2}s"));
-                                tokio::spawn(previous.stop(Signal::SIGINT));
-                            }
+                            );
+                        }
+                        if let Some(previous) = previous {
+                            tokio::spawn(previous.stop(Signal::SIGINT));
                         }
                     }
                 }
@@ -758,6 +797,14 @@ impl Session {
             }
             self.dirty = true;
             self.restart |= !claimed_only;
+            // With nothing serving, a fix does not wait for an instance that
+            // may never answer.
+            if !claimed_only
+                && self.current.is_none()
+                && let Some(abandon) = &self.abandon
+            {
+                abandon.send_replace(true);
+            }
         }
         if publish {
             match republish(
@@ -834,19 +881,11 @@ impl Session {
             .env("SANDO_ASSETS", &self.layout.staging)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .stderr(Stdio::piped());
         let (jobs, groups) = (jobs.clone(), self.step_groups.clone());
         tokio::spawn(async move {
-            let ended = match shell.spawn() {
-                Ok(mut child) => {
-                    let group = child
-                        .id()
-                        .and_then(|id| i32::try_from(id).ok())
-                        .map(Pid::from_raw);
-                    if let Some(group) = group {
-                        groups.add(group);
-                    }
+            let ended = match groups.spawn(&mut shell) {
+                Ok((mut child, group)) => {
                     if let Some(stdout) = child.stdout.take() {
                         tokio::spawn(label(stdout, name.clone()));
                     }
@@ -854,9 +893,7 @@ impl Session {
                         tokio::spawn(label(stderr, name.clone()));
                     }
                     let status = child.wait().await;
-                    if let Some(group) = group {
-                        groups.remove(group);
-                    }
+                    groups.remove(group);
                     status
                 }
                 Err(error) => Err(error),
@@ -883,18 +920,18 @@ impl Session {
         };
         status::error(&failure.title);
         self.shared.failed(failure);
-        tokio::spawn(instance.stop(Signal::SIGINT));
+        self.stopping = Some(tokio::spawn(instance.stop(Signal::SIGINT)));
     }
 
     async fn shutdown(&mut self, signal: Signal) {
-        self.watching.stop();
-        if let Some(instance) = self.current.take() {
-            instance.stop(signal).await;
-        }
-        // Instances still starting, or still being stopped, and steps' `dev`
-        // commands still running.
-        self.groups.kill();
-        self.step_groups.kill();
+        let app = async {
+            if let Some(instance) = self.current.take() {
+                instance.stop(signal).await;
+            }
+            // Instances still starting, or still being stopped.
+            self.groups.stop().await;
+        };
+        tokio::join!(app, self.step_groups.stop(), self.watching.stop());
     }
 }
 
@@ -902,7 +939,15 @@ impl Session {
 /// gets a pipe for stdin that is never written: a tool such as Tailwind's
 /// watch mode exits when its stdin closes, so it ends with `sdo` even when
 /// `sdo` is killed.
-struct Watching(Vec<(Pid, std::process::ChildStdin)>);
+struct Watching(Vec<Watched>);
+
+struct Watched {
+    group: Pid,
+    _stdin: std::process::ChildStdin,
+    /// Set once nothing is left of the group, since its ID can then be taken by
+    /// another.
+    gone: Arc<AtomicBool>,
+}
 
 impl Watching {
     /// Starts every step's `watch` command, or none: those already started
@@ -914,7 +959,9 @@ impl Watching {
                 continue;
             };
             if let Err(error) = started.add(&step.name, command, layout) {
-                started.stop();
+                for group in started.left() {
+                    let _ = killpg(group, Signal::SIGTERM);
+                }
                 return Err(error);
             }
         }
@@ -966,21 +1013,37 @@ impl Watching {
             anyhow::bail!("step {name} started without a stdin");
         };
         let name = name.to_owned();
+        let gone = Arc::new(AtomicBool::new(false));
+        let ended = Arc::clone(&gone);
         std::thread::spawn(move || {
-            if let Ok(status) = child.wait()
+            let status = child.wait();
+            ended.store(killpg(pid, None).is_err(), Ordering::Relaxed);
+            if let Ok(status) = status
                 && !status.success()
             {
                 status::warn(format_args!("step {name} stopped ({status})"));
             }
         });
-        self.0.push((pid, stdin));
+        self.0.push(Watched {
+            group: pid,
+            _stdin: stdin,
+            gone,
+        });
         Ok(())
     }
 
-    fn stop(&mut self) {
-        for (group, _) in self.0.drain(..) {
-            let _ = killpg(group, Signal::SIGTERM);
-        }
+    /// Closes their stdins, and returns the groups that are still there.
+    fn left(&mut self) -> Vec<Pid> {
+        let left = self.0.drain(..);
+        left.filter(|watched| !watched.gone.load(Ordering::Relaxed))
+            .map(|watched| watched.group)
+            .collect()
+    }
+
+    /// Returns once they are gone, since the same command may be started next
+    /// and want the same port.
+    async fn stop(&mut self) {
+        instance::stop(&self.left()).await;
     }
 }
 
