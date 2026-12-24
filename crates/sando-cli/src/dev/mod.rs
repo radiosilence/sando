@@ -20,7 +20,9 @@ mod proxy;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::net::SocketAddr;
+use std::fs::{File, TryLockError};
+use std::io::Write as _;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::Arc;
@@ -38,6 +40,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::app::probe_addr;
+use crate::listen::Listen;
 use crate::{assets, status};
 use instance::Instance;
 use proxy::Shared;
@@ -49,22 +52,60 @@ pub struct Failure {
     pub detail: String,
 }
 
-pub fn run(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
+/// A session's own directory, in the site's: its assets and its lock.
+const DIR: &str = "target/sando/dev";
+
+pub fn run(project: Project, listen: Listen) -> anyhow::Result<ExitCode> {
+    // Held until the session ends, and taken before the port, or a second
+    // session would be offered another one.
+    let mut lock = lock(&project.root)?;
+    let Some(listener) = listen.bind(project.config.dev.addr)? else {
+        return Ok(ExitCode::FAILURE);
+    };
+    let shown = probe_addr(listener.local_addr().context("reading the address")?);
+    write!(lock, "{shown}").context("writing the session's address")?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the runtime")?
-        .block_on(session(project, addr))
+        .block_on(session(project, listener, shown))
 }
 
-async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode> {
-    let listener = match tokio::net::TcpListener::bind(addr).await {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-            bail!("{addr} is already in use")
+/// The site's lock, which holds the address of the session that has it. Two
+/// sessions would clear and write the same directories.
+fn lock(root: &Path) -> anyhow::Result<File> {
+    let dir = root.join(DIR);
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join("lock");
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    if let Err(TryLockError::WouldBlock) = file.try_lock() {
+        let addr = std::fs::read_to_string(&path).unwrap_or_default();
+        if addr.is_empty() {
+            bail!("`sdo dev` is already running for this site");
         }
-        Err(error) => return Err(error).with_context(|| format!("binding {addr}")),
-    };
+        bail!("`sdo dev` is already running for this site, on http://{addr}");
+    }
+    // Any other error is a file system without locks, where nothing guards
+    // against a second session.
+    file.set_len(0)
+        .with_context(|| format!("clearing {}", path.display()))?;
+    Ok(file)
+}
+
+async fn session(
+    project: Project,
+    listener: TcpListener,
+    shown: SocketAddr,
+) -> anyhow::Result<ExitCode> {
+    listener
+        .set_nonblocking(true)
+        .context("preparing the listener")?;
+    let listener = tokio::net::TcpListener::from_std(listener).context("preparing the listener")?;
     let project = Arc::new(project);
     let layout = Arc::new(Layout::read(&project).await?);
     if layout.public.exists() {
@@ -83,14 +124,14 @@ async fn session(project: Project, addr: SocketAddr) -> anyhow::Result<ExitCode>
     let server = axum::serve(listener, proxy::router(Arc::clone(&shared)));
     status::say(
         "Building",
-        format_args!("the app, to serve on http://{}", probe_addr(addr)),
+        format_args!("the app, to serve on http://{shown}"),
     );
 
     let mut session = Session {
         project,
         layout,
         shared,
-        shown: probe_addr(addr),
+        shown,
         current: None,
         basis: None,
         dirty: true,
@@ -234,7 +275,7 @@ impl Layout {
             std::fs::canonicalize(path).with_context(|| format!("resolving {}", path.display()))
         };
         let root = canonical(&project.root)?;
-        let dev = root.join("target/sando/dev");
+        let dev = root.join(DIR);
         let (staging, public) = (dev.join("assets"), dev.join("public"));
         std::fs::create_dir_all(&staging)
             .with_context(|| format!("creating {}", staging.display()))?;

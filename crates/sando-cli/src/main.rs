@@ -12,11 +12,11 @@ mod build;
 mod crawl;
 mod dev;
 mod headers;
+mod listen;
 mod new;
 mod status;
 
 use std::io::Write;
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,11 +24,6 @@ use anyhow::Context as _;
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
 use sando::config::{BuildAs, Launch, Project};
-
-/// Where `sdo dev` and `sdo serve` listen when neither `--addr` nor
-/// `Sando.toml` says.
-const DEFAULT_ADDR: SocketAddr =
-    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 3000);
 
 /// Cargo's colours, so `sdo` reads like the tool it sits beside.
 const STYLES: Styles = Styles::styled()
@@ -44,6 +39,7 @@ const EXAMPLES: &str = "\
 Examples:
   sdo new                        Start a site, choosing its template and deployment
   sdo dev                        Develop, with every change shown in the open pages
+  sdo dev --port 8080            The same, on another port
   sdo check                      Validate Sando.toml and show what it resolves to
   sdo build                      Prerender the site into dist/
   sdo build --as binary          One file, with the assets inside
@@ -81,11 +77,7 @@ On a terminal, it asks for what the flags leave out. For example:
     New(new::Options),
     /// Build and run the app behind a proxy that brings every change into the
     /// open pages in place.
-    Dev {
-        /// The address to listen on, over `[dev].addr` (default 127.0.0.1:3000).
-        #[arg(long, value_name = "ADDR")]
-        addr: Option<SocketAddr>,
-    },
+    Dev(listen::Listen),
     /// Validate Sando.toml and show what it resolves to.
     Check,
     /// Build the site as it is deployed, into dist/.
@@ -95,11 +87,7 @@ On a terminal, it asks for what the flags leave out. For example:
         kind: Option<Kind>,
     },
     /// Build the assets and the app in release mode, and run it.
-    Serve {
-        /// The address to listen on, over `[serve].addr` (default 127.0.0.1:3000).
-        #[arg(long, value_name = "ADDR")]
-        addr: Option<SocketAddr>,
-    },
+    Serve(listen::Listen),
     /// Print a completion script for a shell to stdout.
     #[command(after_help = "\
 Install, for example:
@@ -177,10 +165,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             clap_complete::generate(shell, &mut Cli::command(), "sdo", &mut script);
             print(|out| out.write_all(&script))
         }
-        Command::Dev { addr } => {
+        Command::Dev(listen) => {
             let (_, project) = discover()?;
-            let addr = addr.or(project.config.dev.addr).unwrap_or(DEFAULT_ADDR);
-            dev::run(project, addr)
+            dev::run(project, listen)
         }
         Command::Check => {
             let (cwd, project) = discover()?;
@@ -192,9 +179,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let made = build::build(&project, kind, &cwd)?;
             print(|out| writeln!(out, "{made}"))
         }
-        Command::Serve { addr } => {
+        Command::Serve(listen) => {
             let (_, project) = discover()?;
-            let addr = addr.or(project.config.serve.addr).unwrap_or(DEFAULT_ADDR);
+            let Some(listener) = listen.bind(project.config.serve.addr)? else {
+                return Ok(ExitCode::FAILURE);
+            };
+            // Settled before the build, which takes a while, but not held
+            // through it: a port that accepts connections says the app is up.
+            let addr = listener.local_addr().context("reading the address")?;
+            drop(listener);
             let (assets, _) = assets::build(&project)?;
             let program = app::build(&project)?;
             app::serve(&project, program, addr, &assets)

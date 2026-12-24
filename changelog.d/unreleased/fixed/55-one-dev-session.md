@@ -1,0 +1,1 @@
+- **A second `sdo dev` for the same site is refused,** and the error gives the address of the first. On another port, it cleared and rewrote the assets that the first was serving.

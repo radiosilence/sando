@@ -250,12 +250,29 @@ fn a_port_already_in_use_is_refused_before_the_app_starts() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains(&format!("{addr} is already in use"))),
-        "the error names the address: {lines:?}"
+            .any(|l| l.contains(&format!("{addr} is already in use; `--port "))),
+        "the error names the address and a port that is free: {lines:?}"
     );
     assert!(
         !lines.iter().any(|l| l == "started"),
         "the app never started: {lines:?}"
+    );
+}
+
+#[test]
+fn the_port_refuses_connections_until_the_app_listens() {
+    let site = command_site("exec sleep 60");
+    std::fs::write(
+        site.path().join("Sando.toml"),
+        "[app]\nbuild = \"echo building >&2; sleep 3\"\ncommand = \"exec sleep 60\"\n",
+    )
+    .expect("writing Sando.toml");
+    let addr = free_addr();
+    let (_sdo, lines) = serve(site.path(), addr);
+    expect_line(&lines, "building", Duration::from_secs(10));
+    assert!(
+        TcpStream::connect(addr).is_err(),
+        "nothing accepts a connection during the build"
     );
 }
 
