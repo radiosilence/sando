@@ -1,7 +1,7 @@
 # The site as it is deployed: `mise run up`, then http://127.0.0.1:3000.
 services:
   site:
-    image: askamastar-example
+    image: ${IMAGE:-askamastar-example}
     restart: unless-stopped
     # sdo-new: memory
     # One, since the list is in its memory.

@@ -800,12 +800,15 @@ mod tests {
             let container = site.deploy == Deploy::Container;
             assert_eq!(has("Dockerfile", "nano-web"), container && is_static);
             assert_eq!(
-                has("Dockerfile", "COPY site /site"),
+                has("Dockerfile", "COPY site /server"),
                 container && !is_static
             );
             assert_eq!(has("mise.toml", "[tasks.image]"), container);
             let redis = site.state == Some(State::Redis);
-            assert_eq!(has("compose.yaml", "image: site"), container && !is_static);
+            assert_eq!(
+                has("compose.yaml", "image: ${IMAGE:-site}"),
+                container && !is_static
+            );
             assert_eq!(has("compose.yaml", "valkey"), container && redis);
             assert_eq!(has("mise.toml", "tailwindcss"), is_static);
             assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);

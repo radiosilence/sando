@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 use anyhow::bail;
 
 use crate::crawl::without_html;
+use crate::status::warn;
 
 /// The file's name in `dist/`.
 pub const FILE: &str = "_headers";
@@ -75,10 +76,20 @@ impl Headers {
         let once = self.once();
         let mut fewest = usize::MAX;
         let mut fitting = None;
-        for (headers, apart) in [(self, true), (self, false), (&once, true), (&once, false)] {
+        for (headers, apart, whole) in [
+            (self, true, true),
+            (self, false, true),
+            (&once, true, false),
+            (&once, false, false),
+        ] {
             let rules = headers.rules(|header| apart && header == "cache-control")?;
             fewest = fewest.min(rules.len() + theirs);
             if rules.len() + theirs <= MOST {
+                if !whole {
+                    warn(format_args!(
+                        "{FILE} has no rules for the .html names of pages, which with the rest are more than the {MOST} that Cloudflare reads; Cloudflare serves those pages by another name, and a host that does not will leave their headers out"
+                    ));
+                }
                 fitting = Some(rules);
                 break;
             }

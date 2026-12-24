@@ -369,6 +369,18 @@ fn dev_brings_each_kind_of_change_into_the_page() {
     let (_, page) = get(addr, "/", &[("datastar-request", "true")]);
     assert!(!page.contains("/_sando/client.js"), "{page}");
 
+    // The package is still found once its version is another, as a release
+    // pulled in has it.
+    let manifest = site.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).expect("reading Cargo.toml");
+    let bumped = text.replace("version = \"0.0.0\"", "version = \"0.0.1\"");
+    assert_ne!(bumped, text, "the manifest has a version to change");
+    std::fs::write(&manifest, bumped).expect("editing Cargo.toml");
+    line(&lines, "Changed Cargo.toml", CHANGE_TIMEOUT);
+    // cargo writes the version to Cargo.lock as it builds, which has it build
+    // once more, with nothing left to compile.
+    line(&lines, "Restarted in", CHANGE_TIMEOUT);
+
     Command::new("kill")
         .args(["-TERM", &sdo.0.id().to_string()])
         .status()

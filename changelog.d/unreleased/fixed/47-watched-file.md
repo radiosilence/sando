@@ -1,0 +1,1 @@
+- **A file named in `[dev].watch` from outside the site is watched.** A directory was, but a change to a single file did nothing.

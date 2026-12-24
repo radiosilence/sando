@@ -46,8 +46,8 @@ pub fn build(project: &Project, kind: BuildAs, cwd: &Path) -> anyhow::Result<Str
             let package = app::find_package(&project.root, package)?;
             let dir = package.dir()?;
             worker(dir, &published)?;
-            // Not an error, since Cloudflare serves the files themselves: one
-            // whose pages name them as they are in the source has all it needs.
+            // Not an error: one whose pages link only `[assets].fixed` files,
+            // which Cloudflare serves by the names they have, needs no others.
             if !carries(&dir.join("build/index_bg.wasm"), &names)? {
                 warn(UNCARRIED);
             }

@@ -96,10 +96,14 @@ check_list() {
   next=$(($(page "$first" | grep -o 'of [0-9]* ticked' | tr -dc 0-9) + 1))
   curl -fs --max-time 5 -o /dev/null -d done=true "$first/items/$next/tick" || fail "nothing can be ticked" || return 1
   curl -fs --max-time 5 -o /dev/null -d title=Milk "$first/items"
-  page "$first" | grep -q "0 of $next ticked" || fail "an item was ticked before it was added" || return 1
-  local css
+  page=$(page "$first")
+  grep -q "0 of $next ticked" <<< "$page" || fail "an item was ticked before it was added" || return 1
+  # Read whole before it is searched: grep stops at what it finds, and curl
+  # would fail for having nobody to write to.
+  local css headers
   css=$(grep -o '/style\.[0-9a-f]\{8\}\.css' <<< "$page" | head -1) || fail "no hashed stylesheet" || return 1
-  curl -fs --max-time 5 -D- -o /dev/null "$first$css" | grep -qi immutable || fail "the stylesheet is not cached"
+  headers=$(curl -fs --max-time 5 -D- -o /dev/null "$first$css") || fail "the stylesheet is not there" || return 1
+  grep -qi immutable <<< "$headers" || fail "the stylesheet is not cached"
 }
 
 # Things ticked and then bought through both addresses at once are counted once.
@@ -154,6 +158,8 @@ check() {
       mise run image > "$work/served.log" 2>&1 || fail "the image did not build" || return 1
       compose() { PORT=20352 docker compose --project-name sdo-new "$@" >> "$work/served.log" 2>&1; }
       local told=0
+      # What one that was interrupted left has a list of its own.
+      compose down --volumes
       compose up --detach || told=1
       # Twice, since which of the two servers answers is the proxy's to choose.
       for _ in 1 2; do
