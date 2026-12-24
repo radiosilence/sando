@@ -70,7 +70,9 @@ $EDITOR kubernetes.yaml         # set `image` to that, and `host` to the site's 
 kubectl apply --filename kubernetes.yaml
 ```
 
-`ARCH` is the processor of the cluster's nodes, `x86_64` or `aarch64`, and this machine's unless it is given. `kubernetes.yaml` has two of the server, a Valkey with a volume for what the site keeps, and an Ingress of the cluster's default class, without `tls`, since where certificates come from is the cluster's to say. No request is dropped while a new version takes over. It needs Kubernetes 1.30.
+`ARCH` is the processor of the cluster's nodes, `x86_64` or `aarch64`, and this machine's unless it is given. The cluster has to be able to pull the image: what is pushed to ghcr.io is private until its package is made public, and needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/).
+
+`kubernetes.yaml` has two of the server, a Valkey with a volume for what the site keeps, and an Ingress of the cluster's default class, without `tls`, since where certificates come from is the cluster's to say. No request is dropped while a new version takes over. It needs Kubernetes 1.30.
 
 Without `--state redis` the site keeps its state in memory, and runs as one server with no Valkey. The `minimal` and `static` templates have a `kubernetes.yaml` too, with two servers and nothing to keep.
 

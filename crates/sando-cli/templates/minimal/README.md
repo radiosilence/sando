@@ -52,7 +52,7 @@ docker push ghcr.io/you/minimal-example:1
 
 With Docker, copy `compose.yaml` there and run `IMAGE=ghcr.io/you/minimal-example:1 docker compose up --detach`.
 
-On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
 `mise run preview` builds the site and runs it on this machine as Cloudflare would, on the port it prints. `mise run deploy` uploads it, as `wrangler.toml` says, once `mise exec -- wrangler login` has signed in to an account. It prints the address, `https://minimal-example.<your subdomain>.workers.dev`. For a domain that is on Cloudflare, add it to `wrangler.toml`:

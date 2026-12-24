@@ -49,7 +49,7 @@ IMAGE=ghcr.io/you/static-example:1 ARCH=x86_64 mise run image
 docker push ghcr.io/you/static-example:1
 ```
 
-On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. The site is behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). The site is behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 
 nano-web answers with headers of its own, not those in `src/lib.rs`, so a Content-Security-Policy is for whatever stands in front of it to add. It says `Not Found` for an address that is not there, without the page in `404.html`.
 <!-- sdo-new: end -->

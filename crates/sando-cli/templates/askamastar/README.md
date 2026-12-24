@@ -65,7 +65,7 @@ docker push ghcr.io/you/askamastar-example:1
 
 With Docker, copy `compose.yaml` there and run `IMAGE=ghcr.io/you/askamastar-example:1 docker compose up --detach`.
 
-On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
+On Kubernetes, set `image` and `host` in `kubernetes.yaml` and run `kubectl apply --filename kubernetes.yaml`. A private image, as one pushed to ghcr.io is at first, needs a [pull secret](https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/). It runs what `compose.yaml` does, behind an Ingress of the cluster's default class, and no request is dropped while a new version takes over. It needs Kubernetes 1.30. The Ingress has no `tls`, since where certificates come from is the cluster's to say.
 
 <!-- sdo-new: end -->
 <!-- sdo-new: memory -->
