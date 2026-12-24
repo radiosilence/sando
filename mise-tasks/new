@@ -43,7 +43,7 @@ fail() {
 # Runs a command as one of this check's servers, which stop with it.
 servers=()
 serve() {
-  "$@" > "$work/served.log" 2>&1 &
+  "$@" >> "$work/served.log" 2>&1 &
   servers+=($!)
 }
 
@@ -151,6 +151,7 @@ for site in "$@"; do
     failed="$failed $site"
   fi
   stop
+  rm -f "$work/served.log"
   cd "$root"
 done
 if [ -n "$failed" ]; then
