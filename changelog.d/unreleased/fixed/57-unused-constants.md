@@ -1,0 +1,1 @@
+- **A generated constant that a site does not use raises no warning.** Included in a private module, `EMBEDDED`, which 0.6.0 generates for every site, failed a site that denies warnings.

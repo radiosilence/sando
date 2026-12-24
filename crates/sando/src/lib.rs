@@ -138,6 +138,8 @@ pub struct Embedded {
 /// - `ORIGIN: &str`, from `[site].origin`.
 /// - `SOURCE: &str`, `LOCALES: &[sando::Locale]` (in the order listed, the
 ///   source among them) and `FUZZY: sando::Fuzzy`, from `[i18n]`.
+///
+/// One that is not used raises no warning, in a private module either.
 #[macro_export]
 macro_rules! include_config {
     () => {
