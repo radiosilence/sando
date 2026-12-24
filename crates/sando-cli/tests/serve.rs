@@ -260,6 +260,23 @@ fn a_port_already_in_use_is_refused_before_the_app_starts() {
 }
 
 #[test]
+fn the_port_refuses_connections_until_the_app_listens() {
+    let site = command_site("exec sleep 60");
+    std::fs::write(
+        site.path().join("Sando.toml"),
+        "[app]\nbuild = \"echo building >&2; sleep 3\"\ncommand = \"exec sleep 60\"\n",
+    )
+    .expect("writing Sando.toml");
+    let addr = free_addr();
+    let (_sdo, lines) = serve(site.path(), addr);
+    expect_line(&lines, "building", Duration::from_secs(10));
+    assert!(
+        TcpStream::connect(addr).is_err(),
+        "nothing accepts a connection during the build"
+    );
+}
+
+#[test]
 fn the_app_does_not_read_sdos_stdin() {
     let site = command_site("cat; echo stdin closed >&2; exec sleep 60");
     let (_sdo, lines) = serve(site.path(), free_addr());

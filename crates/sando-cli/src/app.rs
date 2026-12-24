@@ -192,18 +192,17 @@ pub fn one_binary(mut binaries: Vec<(String, PathBuf)>, package: &str) -> anyhow
     }
 }
 
-/// Starts the app where `listener` listens, waits for it to be ready, then
-/// waits for it to exit, passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
+/// Starts the app, waits for it to be ready, then waits for it to exit,
+/// passing SIGINT, SIGTERM, SIGHUP and SIGQUIT on.
 pub fn serve(
     project: &Project,
     program: Program,
-    listener: TcpListener,
+    addr: SocketAddr,
     assets: &Path,
 ) -> anyhow::Result<ExitCode> {
-    let addr = listener.local_addr().context("reading the address")?;
-    // Held until now, and so through the build: readiness asks the address,
-    // and anything else answering there would pass for the app.
-    drop(listener);
+    // Readiness asks the address, so anything that took it during the build
+    // would pass for the app.
+    drop(crate::listen::claim(addr).with_context(|| format!("listening on {addr}"))?);
     let mut app = Started::spawn(project, program, addr, assets)?;
     let outcome = run(
         &mut app.child,

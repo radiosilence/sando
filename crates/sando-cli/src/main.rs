@@ -167,10 +167,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Dev(listen) => {
             let (_, project) = discover()?;
-            let Some(listener) = listen.bind(project.config.dev.addr)? else {
-                return Ok(ExitCode::FAILURE);
-            };
-            dev::run(project, listener)
+            dev::run(project, listen)
         }
         Command::Check => {
             let (cwd, project) = discover()?;
@@ -187,9 +184,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let Some(listener) = listen.bind(project.config.serve.addr)? else {
                 return Ok(ExitCode::FAILURE);
             };
+            // Settled before the build, which takes a while, but not held
+            // through it: a port that accepts connections says the app is up.
+            let addr = listener.local_addr().context("reading the address")?;
+            drop(listener);
             let (assets, _) = assets::build(&project)?;
             let program = app::build(&project)?;
-            app::serve(&project, program, listener, &assets)
+            app::serve(&project, program, addr, &assets)
         }
     }
 }
