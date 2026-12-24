@@ -11,7 +11,8 @@
 //! metadata change), so they are gathered until the files have been quiet
 //! for [`QUIET`], and passed on as one batch of paths. A file that came and
 //! went within a burst is not among them, since nothing can read it: `ln -sfn`
-//! makes one, and a step that runs it where it watches would never be done.
+//! makes one beside the link, and a step that runs it where it watches would
+//! never be done.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,12 @@ pub fn spawn(
     rules.walk(staging, &mut dirs, &mut seen);
     let mut walked: Vec<PathBuf> = roots.to_vec();
     walked.push(staging.to_owned());
+    // Named for themselves, where there is no ignore rule to ask.
+    let alone: HashSet<PathBuf> = files
+        .iter()
+        .filter(|file| !walked.iter().any(|root| file.starts_with(root)))
+        .cloned()
+        .collect();
     dirs.extend(
         files
             .iter()
@@ -112,11 +119,13 @@ pub fn spawn(
                         continue;
                     }
                 } else if path.exists() {
-                    if rules.ignored(&path, false) {
+                    if !alone.contains(&path) && rules.ignored(&path, false) {
                         continue;
                     }
                     seen.insert(path.clone());
-                } else if !seen.remove(&path) || rules.ignored(&path, false) {
+                } else if !seen.remove(&path)
+                    || (!alone.contains(&path) && rules.ignored(&path, false))
+                {
                     continue;
                 }
                 changed.push(path);
@@ -390,5 +399,23 @@ mod tests {
         until(&mut batches, &old).await;
         std::fs::remove_file(&new).expect("its removal");
         until(&mut batches, &new).await;
+    }
+
+    #[tokio::test]
+    async fn a_file_named_outside_the_site_is_watched_and_its_neighbours_are_not() {
+        let (dir, elsewhere) = (site(), tempfile::tempdir().expect("a directory"));
+        let root = dir.path().canonicalize().expect("the site");
+        let elsewhere = elsewhere.path().canonicalize().expect("the directory");
+        let [named, beside] = ["named.md", "beside.md"].map(|file| elsewhere.join(file));
+        std::fs::write(&named, "").expect("a file");
+        let staging = root.join("target/sando/dev/assets");
+        let files = std::slice::from_ref(&named);
+        let mut batches =
+            spawn(std::slice::from_ref(&root), files, &staging, Vec::new()).expect("a watcher");
+
+        std::fs::write(&beside, "").expect("a file");
+        std::fs::write(&named, "edited").expect("an edit");
+        let changed = until(&mut batches, &named).await;
+        assert!(!changed.contains(&beside), "{changed:?}");
     }
 }

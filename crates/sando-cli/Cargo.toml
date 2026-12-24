@@ -24,7 +24,7 @@ bytes.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 cliclack = "0.5.8"
-futures-util = { version = "0.3.34", default-features = false }
+futures-util.workspace = true
 globset = "0.4.22"
 http.workspace = true
 http-body-util.workspace = true

@@ -20,7 +20,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 [dev-dependencies]
 sando = { workspace = true, features = ["pipeline"] }
 tempfile.workspace = true
-tower = { version = "0.5.3", features = ["util"] }
+tower = { workspace = true, features = ["util"] }
 
 [build-dependencies]
 sando = { workspace = true, features = ["build"] }

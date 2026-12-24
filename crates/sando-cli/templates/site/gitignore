@@ -1,5 +1,8 @@
 /target
 /dist
+# sdo-new: askamastar-workers
+/build
+# sdo-new: end
 # sdo-new: workers
 /.wrangler
 # sdo-new: end

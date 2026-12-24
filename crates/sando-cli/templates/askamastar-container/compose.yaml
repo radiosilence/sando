@@ -1,0 +1,56 @@
+# The site as it is deployed: `mise run up`, then http://127.0.0.1:3000.
+services:
+  site:
+    image: ${IMAGE:-askamastar-example}
+    restart: unless-stopped
+    # sdo-new: memory
+    # One, since the list is in its memory.
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+    # sdo-new: end
+    # sdo-new: redis
+    # Any number: a change made in one shows in the pages that the others have
+    # open.
+    deploy:
+      replicas: 2
+    environment:
+      REDIS_URL: redis://valkey/
+    depends_on:
+      valkey:
+        condition: service_healthy
+
+  # Shares the requests out. Given a host name in place of `:3000`, and ports 80
+  # and 443, it serves HTTPS with a certificate of its own.
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+    depends_on: [site]
+
+  # Keeps the list, and carries what changed from each server to the others.
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    command: valkey-server --appendonly yes
+    volumes: ["list:/data"]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 2s
+
+volumes:
+  list:
+
+configs:
+  caddyfile:
+    content: |
+      :3000 {
+        reverse_proxy {
+          dynamic a site 3000 {
+            refresh 2s
+          }
+          lb_try_duration 10s
+        }
+      }
+    # sdo-new: end

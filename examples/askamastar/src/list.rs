@@ -33,6 +33,10 @@ pub struct Remove {
     id: u32,
 }
 
+/// Takes what is ticked off the list, and adds it to what has been bought.
+#[post("/bought")]
+pub struct Buy;
+
 #[view("list.html")]
 pub struct ListView {
     at: List,
@@ -40,6 +44,7 @@ pub struct ListView {
     stylesheet: String,
     done: usize,
     total: usize,
+    bought: u32,
     items: Vec<Item>,
     longest: usize,
 }
@@ -59,6 +64,7 @@ impl Page for List {
             stylesheet: app.assets.href("style.css"),
             done,
             total,
+            bought: app.items.bought().await?,
             items,
             longest: LONGEST,
         })
@@ -87,5 +93,10 @@ pub async fn tick(State(app): State<App>, back: Back, Tick { id, done }: Tick) -
 
 pub async fn remove(State(app): State<App>, back: Back, Remove { id }: Remove) -> Result<Redirect> {
     app.items.remove(id).await?;
+    Ok(back.or(&List::at()))
+}
+
+pub async fn buy(State(app): State<App>, back: Back, _: Buy) -> Result<Redirect> {
+    app.items.buy().await?;
     Ok(back.or(&List::at()))
 }

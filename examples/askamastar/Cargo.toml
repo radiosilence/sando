@@ -8,19 +8,19 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-askamastar = "0.5"
+askamastar.workspace = true
 axum = { workspace = true, features = ["form", "query"] }
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-util = { workspace = true, features = ["std"] }
 sando = { workspace = true, features = ["listener", "assets"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
-tower = { version = "0.5.3", features = ["limit", "load-shed"] }
+tower = { workspace = true, features = ["limit", "load-shed"] }
 tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
 
 [dev-dependencies]
 sando = { workspace = true, features = ["pipeline"] }
 tempfile.workspace = true
-tower = { version = "0.5.3", features = ["util"] }
+tower = { workspace = true, features = ["util"] }
 
 [build-dependencies]
 sando = { workspace = true, features = ["build"] }

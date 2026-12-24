@@ -298,7 +298,10 @@ impl Layout {
                 if !app.iter().any(|dir| root.starts_with(dir)) {
                     app.push(root.clone());
                 }
-                (Some(own.id.clone()), app)
+                // Its id with its name in place of its version, which can change
+                // while this runs. A directory alone is taken for the name.
+                let at = own.id.split('#').next().unwrap_or(&own.id);
+                (Some(format!("{at}#{package}")), app)
             }
             Launch::Command { .. } => (None, vec![root.clone()]),
         };

@@ -1,0 +1,28 @@
+[package]
+name = "askamastar-example"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askamastar = { workspace = true, features = ["redis"] }
+axum = { workspace = true, features = ["form", "query"] }
+futures-util = { workspace = true, features = ["std"] }
+redis = { version = "1.8", default-features = false, features = ["connection-manager", "tokio-comp"] }
+sando = { workspace = true, features = ["listener", "assets"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+tower = { workspace = true, features = ["limit", "load-shed"] }
+tower-http = { workspace = true, features = ["catch-panic", "timeout"] }
+
+[dev-dependencies]
+sando = { workspace = true, features = ["pipeline"] }
+tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

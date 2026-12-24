@@ -21,7 +21,27 @@ fn stderr(output: &Output) -> String {
 fn a_site_is_written_that_sdo_accepts() {
     let dir = tempfile::tempdir().expect("a directory");
     for args in [
-        &["new", "shop", "--template", "askamastar"][..],
+        &["new", "shop", "--template=askamastar", "--deploy=binary"][..],
+        &[
+            "new",
+            "shops",
+            "--template=askamastar",
+            "--deploy=binary",
+            "--state=redis",
+        ],
+        &[
+            "new",
+            "shop-image",
+            "--template=askamastar",
+            "--deploy=container",
+            "--state=redis",
+        ],
+        &[
+            "new",
+            "worker-shop",
+            "--template=askamastar",
+            "--deploy=workers",
+        ],
         &[
             "new",
             "pages",
@@ -76,10 +96,19 @@ fn a_flag_that_is_missing_or_wrong_is_named_and_nothing_is_written() {
             &[
                 "new",
                 "site",
-                "--template",
-                "askamastar",
-                "--locales",
-                "en-GB",
+                "--template=askamastar",
+                "--deploy=workers",
+                "--state=redis",
+            ],
+            "--state is for",
+        ),
+        (
+            &[
+                "new",
+                "site",
+                "--template=askamastar",
+                "--deploy=binary",
+                "--locales=en-GB",
             ],
             "--locales is for",
         ),
@@ -96,7 +125,10 @@ fn a_flag_that_is_missing_or_wrong_is_named_and_nothing_is_written() {
             ],
             "en-GB",
         ),
-        (&["new", "my.site", "--template", "askamastar"], "--name"),
+        (
+            &["new", "my.site", "--template=askamastar", "--deploy=binary"],
+            "--name",
+        ),
     ] {
         let refused = sdo(dir.path(), args);
         assert!(!refused.status.success(), "{args:?} is refused");

@@ -11,6 +11,7 @@
   <body{{ askamastar::body() }}>
     <h1>Shopping list</h1>
     <p>{{ done }} of {{ total }} ticked</p>
+    <p>{{ bought }} bought so far</p>
     <nav>
       <a{{ at.left(false).stay() }}>Everything</a>
       <a{{ at.left(true).stay() }}>Still to get</a>
@@ -32,6 +33,9 @@
         </li>
       {% endfor %}
     </ul>
+    <form{{ Buy::at().form() }}>
+      <button{{ (done == 0).then_some(" disabled").unwrap_or_default() }}>Take off what is ticked</button>
+    </form>
     <form{{ Add::at().form() }}>
       <input name="{{ Add::TITLE }}" aria-label="What to get" maxlength="{{ longest }}" required>
       <button>Add</button>

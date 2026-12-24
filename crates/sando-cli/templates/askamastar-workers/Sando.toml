@@ -1,0 +1,16 @@
+[site]
+# Where the site is served, for the addresses that leave it.
+origin = "https://example.com"
+
+[app]
+package = "askamastar-example"
+bin = "askamastar-example"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+# Asked for by name, so published without a hash.
+fixed = ["robots.txt"]
+
+[build]
+as = "worker"

@@ -1,0 +1,16 @@
+name = "askamastar-example"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+
+# Served by Cloudflare, before the Worker is asked.
+[assets]
+directory = "dist"
+
+# The object that the site runs in, and that keeps the list (src/worker.rs).
+[[durable_objects.bindings]]
+name = "SITE"
+class_name = "Site"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Site"]

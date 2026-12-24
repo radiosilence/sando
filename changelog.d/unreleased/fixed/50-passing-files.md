@@ -1,1 +1,1 @@
-- **A step that makes a passing file where it watches runs once.** `sdo dev` takes no notice of a file that comes and goes within a moment, such as the one `ln -sfn` makes, which had a step run without end.
+- **`sdo dev` takes no notice of a file that comes and goes within a moment,** such as the temporary one that `ln -sfn` makes beside the link, which had a step run without end. A step whose lasting output matches its own `on` still runs again.

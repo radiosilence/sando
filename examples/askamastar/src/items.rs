@@ -22,16 +22,24 @@ enum Topic {
     List,
 }
 
+#[derive(Default)]
+struct Kept {
+    items: Vec<Item>,
+    /// The last id given.
+    last: u32,
+    bought: u32,
+}
+
 #[derive(Clone)]
 pub struct Items {
-    all: Arc<Mutex<Vec<Item>>>,
+    kept: Arc<Mutex<Kept>>,
     topics: Topics<Topic>,
 }
 
 impl Items {
     pub async fn open() -> Result<Self, Infallible> {
         let items = Self {
-            all: Arc::default(),
+            kept: Arc::default(),
             topics: Topics::default(),
         };
         for title in ["Bread", "Milk", "Washing-up liquid"] {
@@ -41,7 +49,12 @@ impl Items {
     }
 
     pub async fn all(&self) -> Result<Vec<Item>, Infallible> {
-        Ok(self.lock().clone())
+        Ok(self.lock().items.clone())
+    }
+
+    /// How many things have been bought.
+    pub async fn bought(&self) -> Result<u32, Infallible> {
+        Ok(self.lock().bought)
     }
 
     /// Every change to the list, for a page that shows it.
@@ -50,9 +63,10 @@ impl Items {
     }
 
     pub async fn add(&self, title: &str) -> Result<(), Infallible> {
-        self.change(|items| {
-            items.push(Item {
-                id: items.last().map_or(1, |last| last.id + 1),
+        self.change(|kept| {
+            kept.last += 1;
+            kept.items.push(Item {
+                id: kept.last,
                 title: title.to_owned(),
                 done: false,
             });
@@ -61,8 +75,8 @@ impl Items {
     }
 
     pub async fn tick(&self, id: u32, done: bool) -> Result<(), Infallible> {
-        self.change(|items| {
-            if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+        self.change(|kept| {
+            if let Some(item) = kept.items.iter_mut().find(|item| item.id == id) {
                 item.done = done;
             }
         });
@@ -70,17 +84,27 @@ impl Items {
     }
 
     pub async fn remove(&self, id: u32) -> Result<(), Infallible> {
-        self.change(|items| items.retain(|item| item.id != id));
+        self.change(|kept| kept.items.retain(|item| item.id != id));
+        Ok(())
+    }
+
+    /// Takes what is done off the list, counting each thing once however many
+    /// ask for it.
+    pub async fn buy(&self) -> Result<(), Infallible> {
+        self.change(|kept| {
+            let left = kept.items.extract_if(.., |item| item.done).count();
+            kept.bought += u32::try_from(left).unwrap_or(u32::MAX);
+        });
         Ok(())
     }
 
     /// Pages are told once the change is made, and read the list again.
-    fn change(&self, change: impl FnOnce(&mut Vec<Item>)) {
+    fn change(&self, change: impl FnOnce(&mut Kept)) {
         change(&mut self.lock());
         self.topics.changed([Topic::List]);
     }
 
-    fn lock(&self) -> MutexGuard<'_, Vec<Item>> {
-        self.all.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
