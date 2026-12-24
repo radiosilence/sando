@@ -4,8 +4,9 @@
 //! template cannot fall behind without a check failing. `templates/` holds
 //! links to them, and beside them what a site has and an example does not. A
 //! site is layers of whole files, each over the last: what every site has, its
-//! template, its deployment. Within a file, the lines between `sdo-new: <names>`
-//! and `sdo-new: end` are kept when one of the names was chosen.
+//! template, and that template's own for the deployment and the state. Within a
+//! file, the lines between `sdo-new: <names>` and `sdo-new: end` are kept when
+//! one of the names was chosen.
 //!
 //! On a terminal it asks for what the flags leave out. Anywhere else it names
 //! the flag that is missing.
@@ -19,7 +20,7 @@ use anyhow::{Context as _, bail, ensure};
 use askama_gettext::{Syntax, extract, merge};
 use clap::{ValueEnum, ValueHint};
 use sando::config;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Value};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::status;
 
@@ -40,6 +41,9 @@ pub struct Options {
     /// How the site will be deployed.
     #[arg(long)]
     deploy: Option<Deploy>,
+    /// Where an application that is a binary keeps its state (default: memory).
+    #[arg(long)]
+    state: Option<State>,
     /// The cargo package's name (default: the directory's).
     #[arg(long)]
     name: Option<String>,
@@ -68,8 +72,26 @@ enum Deploy {
     Files,
     /// An image that serves dist/ with nano-web (static).
     Container,
-    /// Cloudflare Workers (static).
+    /// Cloudflare Workers: the application in a Durable Object, or the static
+    /// site's files.
     Workers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum State {
+    /// In the server's memory, for a site that is one process.
+    Memory,
+    /// In a Redis or a Valkey, for a site that is several.
+    Redis,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Redis => "redis",
+        }
+    }
 }
 
 impl Template {
@@ -92,15 +114,14 @@ impl Template {
     /// How it can be deployed.
     fn deployments(self) -> &'static [Deploy] {
         match self {
-            Self::Askamastar => &[Deploy::Binary],
+            Self::Askamastar => &[Deploy::Binary, Deploy::Workers],
             Self::Static => &[Deploy::Files, Deploy::Container, Deploy::Workers],
         }
     }
 }
 
 impl Deploy {
-    /// The name on the command line, which is its directory in `templates/`
-    /// when it adds files.
+    /// The name on the command line.
     fn name(self) -> &'static str {
         match self {
             Self::Binary => "binary",
@@ -110,12 +131,16 @@ impl Deploy {
         }
     }
 
-    fn describe(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Binary => ("One binary", "the server, with its assets inside"),
-            Self::Files => ("Files", "dist/, for any static host"),
-            Self::Container => ("A container", "dist/, served by nano-web"),
-            Self::Workers => ("Cloudflare Workers", "dist/, as static assets"),
+    fn describe(self, template: Template) -> (&'static str, &'static str) {
+        match (self, template) {
+            (Self::Binary, _) => ("One binary", "the server, with its assets inside"),
+            (Self::Files, _) => ("Files", "dist/, for any static host"),
+            (Self::Container, _) => ("A container", "dist/, served by nano-web"),
+            (Self::Workers, Template::Askamastar) => (
+                "Cloudflare Workers",
+                "in a Durable Object, which keeps its state",
+            ),
+            (Self::Workers, Template::Static) => ("Cloudflare Workers", "dist/, as static assets"),
         }
     }
 }
@@ -126,6 +151,8 @@ struct Site {
     name: String,
     template: Template,
     deploy: Deploy,
+    /// Where a binary keeps its state. The other deployments leave no choice.
+    state: Option<State>,
     /// Empty for a template that has no languages.
     locales: Vec<String>,
 }
@@ -167,12 +194,7 @@ pub fn run(options: Options) -> anyhow::Result<ExitCode> {
     } else {
         status::say(
             "Created",
-            format_args!(
-                "{} ({}, {})",
-                site.name,
-                site.template.name(),
-                site.deploy.name()
-            ),
+            format_args!("{} ({})", site.name, site.choices()[..].join(", ")),
         );
         status::say("Next", next.join(" && "));
     }
@@ -259,12 +281,30 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
         None if asking => {
             let mut question = cliclack::select("How will it be deployed?");
             for deploy in deployments {
-                let (label, hint) = deploy.describe();
+                let (label, hint) = deploy.describe(template);
                 question = question.item(*deploy, label, hint);
             }
             question.interact()?
         }
         None => bail!("--deploy is needed: {}", names(deployments)),
+    };
+
+    let state = match (deploy, options.state) {
+        (Deploy::Binary, Some(state)) => Some(state),
+        (Deploy::Binary, None) if asking => {
+            let state = cliclack::select("Where does it keep its state?")
+                .item(
+                    State::Memory,
+                    "In memory",
+                    "for one process; lost when it stops",
+                )
+                .item(State::Redis, "In Redis", "or Valkey, for several processes")
+                .interact()?;
+            Some(state)
+        }
+        (Deploy::Binary, None) => Some(State::Memory),
+        (_, None) => None,
+        (_, Some(_)) => bail!("--state is for --deploy binary"),
     };
 
     let locales = match (template, options.locales) {
@@ -289,6 +329,7 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
         name,
         template,
         deploy,
+        state,
         locales,
     };
     Ok((dir, site))
@@ -372,12 +413,17 @@ fn package(name: &str, template: Template) -> anyhow::Result<()> {
         !RESERVED.split_whitespace().any(|word| word == library),
         "{name:?} is a name Rust or cargo keeps for itself; --name takes another"
     );
-    let manifest: DocumentMut = text(&format!("{}/manifest.toml", template.name()))?.parse()?;
-    let depended = DEPENDENCIES
-        .iter()
-        .filter_map(|table| manifest.get(table)?.as_table_like())
-        .flat_map(|table| table.iter().map(|(name, _)| name.replace('-', "_")))
-        .any(|dependency| dependency == library);
+    // Whatever the deployment, so that a name does not decide what it can be.
+    let mut depended = false;
+    for (path, _) in FILES {
+        if path.starts_with(template.name()) && path.ends_with("/manifest.toml") {
+            let mut manifest: DocumentMut = text(path)?.parse()?;
+            depended |= dependencies(manifest.as_table_mut()).iter().any(|table| {
+                let mut names = table.iter().map(|(name, _)| name.replace('-', "_"));
+                names.any(|name| name == library)
+            });
+        }
+    }
     let run = FILES.iter().any(|(path, _)| {
         let binary = path.strip_prefix(template.name());
         binary.and_then(|path| path.strip_prefix("/src/bin/")) == Some(&format!("{library}.rs"))
@@ -397,13 +443,32 @@ fn text(path: &str) -> anyhow::Result<&'static str> {
 }
 
 impl Site {
+    /// What was chosen, by the names on the command line.
+    fn choices(&self) -> Vec<&'static str> {
+        [self.template.name(), self.deploy.name()]
+            .into_iter()
+            .chain(self.state.map(State::name))
+            .collect()
+    }
+
+    /// The template's own layers for what else was chosen, by their directories
+    /// in `templates/`, where there are any.
+    fn own(&self) -> Vec<String> {
+        let (template, others) = (self.template.name(), &self.choices()[1..]);
+        others
+            .iter()
+            .map(|choice| format!("{template}-{choice}"))
+            .collect()
+    }
+
     /// Every file of the site, by its path in it.
     fn files(&self) -> anyhow::Result<BTreeMap<String, Vec<u8>>> {
         let mut files = BTreeMap::new();
-        for layer in ["site", self.template.name(), self.deploy.name()] {
+        let layers = ["site".to_owned(), self.template.name().to_owned()];
+        for layer in layers.into_iter().chain(self.own()) {
             for (path, bytes) in FILES {
                 let Some(path) = path
-                    .strip_prefix(layer)
+                    .strip_prefix(&layer)
                     .and_then(|path| path.strip_prefix('/'))
                 else {
                     continue;
@@ -438,7 +503,9 @@ impl Site {
 
     /// A template's text as this site has it.
     fn fill(&self, path: &str, text: &str) -> anyhow::Result<String> {
-        let mut text = parts(text, &[self.template.name(), self.deploy.name()]);
+        let (choices, own) = (self.choices(), self.own());
+        let own = own.iter().map(String::as_str);
+        let mut text = parts(text, &choices.into_iter().chain(own).collect::<Vec<_>>());
         match path {
             "manifest.toml" => text = manifest(&text, crate::new::text(WORKSPACE)?)?,
             "Sando.toml" if !self.locales.is_empty() => {
@@ -481,7 +548,30 @@ fn parts(text: &str, chosen: &[&str]) -> String {
     kept
 }
 
-const DEPENDENCIES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+/// Every table of dependencies in a manifest, those for some targets included.
+fn dependencies(manifest: &mut dyn TableLike) -> Vec<&mut dyn TableLike> {
+    let mut found = Vec::new();
+    for (name, item) in manifest.iter_mut() {
+        let Some(table) = item.as_table_like_mut() else {
+            continue;
+        };
+        match name.get() {
+            "dependencies" | "dev-dependencies" | "build-dependencies" => found.push(table),
+            "target" => {
+                for (_, target) in table.iter_mut() {
+                    found.extend(
+                        target
+                            .as_table_like_mut()
+                            .map(dependencies)
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
 
 /// An example's manifest as a package of its own: what it takes from the
 /// workspace is written out, and what is the example's alone is left out.
@@ -498,10 +588,7 @@ fn manifest(example: &str, workspace: &str) -> anyhow::Result<String> {
     let edition = shared["package"]["edition"].as_str().context("edition")?;
     package.insert("edition", edition.into());
 
-    for table in DEPENDENCIES {
-        let Some(table) = manifest.get_mut(table).and_then(Item::as_table_like_mut) else {
-            continue;
-        };
+    for table in dependencies(manifest.as_table_mut()) {
         let names: Vec<_> = table.iter().map(|(name, _)| name.to_owned()).collect();
         for name in names {
             let own = table.get(&name).context("a dependency")?;
@@ -614,16 +701,23 @@ mod tests {
     fn every_site(name: &str) -> impl Iterator<Item = Site> {
         [Template::Askamastar, Template::Static]
             .into_iter()
-            .flat_map(move |template| {
-                template.deployments().iter().map(move |deploy| Site {
-                    name: name.to_owned(),
-                    template,
-                    deploy: *deploy,
-                    locales: match template {
-                        Template::Askamastar => Vec::new(),
-                        Template::Static => vec!["en-GB".to_owned(), "fr-FR".to_owned()],
-                    },
-                })
+            .flat_map(|template| template.deployments().iter().map(move |to| (template, *to)))
+            .flat_map(|(template, deploy)| {
+                let states: &[_] = match deploy {
+                    Deploy::Binary => &[Some(State::Memory), Some(State::Redis)],
+                    _ => &[None],
+                };
+                states.iter().map(move |state| (template, deploy, *state))
+            })
+            .map(move |(template, deploy, state)| Site {
+                name: name.to_owned(),
+                template,
+                deploy,
+                state,
+                locales: match template {
+                    Template::Askamastar => Vec::new(),
+                    Template::Static => vec!["en-GB".to_owned(), "fr-FR".to_owned()],
+                },
             })
     }
 
@@ -673,7 +767,18 @@ mod tests {
             let is_static = site.template == Template::Static;
             assert_eq!(has("mise.toml", "tailwindcss"), is_static);
             assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);
-            assert_eq!(has("Sando.toml", "as = \"binary\""), !is_static);
+            let binary = site.deploy == Deploy::Binary;
+            assert_eq!(has("Sando.toml", "as = \"binary\""), binary);
+            assert_eq!(has("Sando.toml", "as = \"worker\""), workers && !is_static);
+            assert_eq!(has("src/worker.rs", "Site"), workers && !is_static);
+            assert_eq!(
+                has("src/items.rs", "Topics::redis"),
+                site.state == Some(State::Redis)
+            );
+            assert_eq!(
+                has("Cargo.toml", "\nredis = "),
+                site.state == Some(State::Redis)
+            );
         }
     }
 
@@ -694,6 +799,9 @@ own = "2"
 sando = { workspace = true, features = ["assets"] }
 # Read by the forms.
 serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
 
 [lints]
 workspace = true
@@ -738,6 +846,9 @@ sando = { version = "0.5.1", default-features = false, features = ["assets"] }
 # Read by the forms.
 serde = { version = "1.0", features = ["derive"] }
 
+[target.'cfg(unix)'.dependencies]
+anyhow = "1"
+
 [lints.rust]
 unsafe_code = "forbid"
 
@@ -752,6 +863,8 @@ all = { level = "deny", priority = -1 }
         for name in ["", "2go", "my.site", "my site", "static", "test", "askama"] {
             assert!(package(name, Template::Static).is_err(), "{name:?}");
         }
+        // What only one deployment depends on.
+        assert!(package("worker", Template::Askamastar).is_err());
         // The extractor is a binary of the static site's.
         assert!(package("messages", Template::Static).is_err());
         for name in ["site", "corner-shop", "Shop_2"] {

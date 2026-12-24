@@ -15,10 +15,12 @@ repository = "https://github.com/radiosilence/sando"
 sando = { path = "crates/sando", version = "0.5.1", default-features = false }
 anyhow = "1"
 askama = "0.16"
+askamastar = "0.5"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 bytes = "1.12"
 clap = { version = "4.6.10", features = ["derive"] }
 clap_complete = "4.6.12"
+futures-util = { version = "0.3.34", default-features = false }
 http = "1.5"
 http-body-util = "0.1.5"
 # Display names live in `icu_locale::names`, behind the `unstable` feature,
@@ -37,11 +39,19 @@ tempfile = "3.27"
 thiserror = "2"
 tokio = { version = "1.54.1", default-features = false }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+tower = "0.5.3"
 tower-http = { version = "0.7.1", default-features = false }
 tower-service = "0.3.3"
 # No TLS: sdo only crawls the app it started, over loopback.
 ureq = { version = "3.5", default-features = false }
 writeable = "0.6.4"
+
+# Until askamastar and askama_datastar release what runs on Workers and in
+# several processes: radiosilence/askamastar#108 and #109,
+# radiosilence/askama-datastar#43.
+[patch.crates-io]
+askamastar = { git = "https://github.com/radiosilence/askamastar", rev = "6600a55" }
+askama_datastar = { git = "https://github.com/radiosilence/askama-datastar", rev = "175962c" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

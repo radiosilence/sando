@@ -83,15 +83,16 @@ dependencies = [
 [[package]]
 name = "askama_datastar"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdf2f055c21d55678c2e9c14471c7a52f27f51ab7e1aba8a1eb52b6afb818253"
+source = "git+https://github.com/radiosilence/askama-datastar?rev=175962c#175962c941f173d1e6ff0c2e376fd50def058290"
 dependencies = [
  "askama",
  "axum",
  "datastar",
  "form_urlencoded",
  "futures-util",
+ "gloo-timers",
  "pin-project-lite",
+ "send_wrapper",
  "serde",
  "serde_html_form",
  "serde_json",
@@ -99,6 +100,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "web-time",
 ]
 
 [[package]]
@@ -159,8 +161,7 @@ dependencies = [
 [[package]]
 name = "askamastar"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2862e6f71c020c4c5f9987a0af684a15a088f919218dfde2971ab4838c802651"
+source = "git+https://github.com/radiosilence/askamastar?rev=6600a55#6600a55c9af008339c795218cc78de4c57079e5b"
 dependencies = [
  "askama",
  "askama_datastar",
@@ -170,14 +171,18 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "getrandom",
+ "gloo-timers",
  "http-body",
  "memchr",
  "percent-encoding",
+ "send_wrapper",
  "serde",
  "serde_html_form",
+ "serde_json",
  "smallvec",
  "tokio",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -199,8 +204,7 @@ dependencies = [
 [[package]]
 name = "askamastar-macros"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "041d1378a813e6b4f8395bdbca864f2fba4671d0b8b39933d0f50c0db722b7da"
+source = "git+https://github.com/radiosilence/askamastar?rev=6600a55#6600a55c9af008339c795218cc78de4c57079e5b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -633,8 +637,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -654,6 +660,18 @@ dependencies = [
  "log",
  "regex-automata",
  "regex-syntax",
+]
+
+[[package]]
+name = "gloo-timers"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1378,6 +1396,12 @@ dependencies = [
  "toml_edit",
  "ureq",
 ]
+
+[[package]]
+name = "send_wrapper"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
 
 [[package]]
 name = "serde"

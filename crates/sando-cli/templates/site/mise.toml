@@ -1,5 +1,12 @@
 [tools]
+# sdo-new: binary static
 rust = { version = "latest", components = "rustfmt,clippy" }
+# sdo-new: end
+# sdo-new: askamastar-workers
+rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
+# Compiles the Worker, for sdo build.
+"cargo:worker-build" = "0.9"
+# sdo-new: end
 # sdo, at the version of `sando` in Cargo.toml: move the two together. A release is
 # wanted as soon as it is out, so mise's wait before installing a new one is off.
 "github:radiosilence/sando" = { version = "SANDO_VERSION", minimum_release_age = "0" }
@@ -11,9 +18,13 @@ rust = { version = "latest", components = "rustfmt,clippy" }
 "github:tailwindlabs/tailwindcss" = "4.3.5"
 # sdo-new: end
 # sdo-new: workers
-# Uploads the site. It runs on Node.
+# Runs and uploads the site. It needs Node.
 node = "24"
 "npm:wrangler" = "4"
+# sdo-new: end
+# sdo-new: redis
+# What the list is kept in, for sdo dev and the tests.
+"conda:valkey-server" = "9"
 # sdo-new: end
 
 [tasks.dev]
@@ -39,8 +50,26 @@ run = [
     "askama-analyzer fmt --check templates",
     "askama-analyzer check",
     "cargo clippy --all-targets -- -D warnings",
+    # sdo-new: askamastar-workers
+    "cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings",
+    # sdo-new: end
+    # sdo-new: memory workers static
     "cargo test",
+    # sdo-new: end
+    # sdo-new: redis
+    "mise run test",
+    # sdo-new: end
 ]
+# sdo-new: redis
+
+[tasks.test]
+description = "Run the tests, on a Valkey of their own"
+run = """
+valkey-server --bind 127.0.0.1 --port 6390 --save '' --loglevel warning &
+trap "kill $!" EXIT
+REDIS_URL=redis://127.0.0.1:6390/ cargo test
+"""
+# sdo-new: end
 # sdo-new: static
 
 [tasks.messages]
@@ -54,6 +83,10 @@ description = "Build the site, and an image that serves it"
 run = ["sdo build", "docker build --file Dockerfile --tag static-example dist"]
 # sdo-new: end
 # sdo-new: workers
+
+[tasks.preview]
+description = "Build the site and run it here as Cloudflare would"
+run = ["sdo build", "wrangler dev"]
 
 [tasks.deploy]
 description = "Build the site and upload it to Cloudflare"

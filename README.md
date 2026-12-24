@@ -17,16 +17,24 @@ mise exec github:radiosilence/sando -- sdo new
 `sdo new` asks where the site goes, what it is and how it will be deployed, writes it, and says what to run next. Every question has a flag, so a script answers them all, and without a terminal it names the one that is missing:
 
 ```sh
-sdo new shop --template askamastar
-sdo new pages --template static --deploy workers --locales en-GB,fr-FR
+sdo new shop --template askamastar --deploy workers
+sdo new pages --template static --deploy files --locales en-GB,fr-FR
 ```
 
 | Template | What it is | `--deploy` |
 |---|---|---|
-| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. It keeps its state in memory, all of it behind `src/items.rs`. | `binary`: the server as one file, with its assets inside |
+| `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
 | `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web<br>`workers`: static assets on Cloudflare Workers |
 
-Either has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
+Where an application keeps its state follows from how it runs, since each open page has to be told of a change wherever it was made:
+
+| It runs as | Its state is in | Flags |
+|---|---|---|
+| One process | Memory, or whatever the site puts in its place | `--deploy binary` |
+| Several, or one that is replaced without a gap | Redis or Valkey, which also carries what changed from each process to the others | `--deploy binary --state redis` |
+| A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
+
+Either template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 
 A template is an example in this repository, `examples/askamastar` or `examples/static`, which CI builds, and what `sdo new` writes from it is built and checked outside the repository by `mise run new`.
 
@@ -141,7 +149,7 @@ compatibility_date = "2026-12-01"
 directory = "dist"
 ```
 
-A Worker has no socket to bind, so its library has a `fetch` handler over the router, beside the `main.rs` that `sdo dev` runs. `sando` compiles for it, without `listener()`.
+A Worker has no socket to bind, so its library has a `fetch` handler over the router, beside the `main.rs` that `sdo dev` runs. `sando` compiles for it, without `listener()`. `sdo new --template askamastar --deploy workers` writes a site that has both.
 
 The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)). An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
 

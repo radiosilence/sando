@@ -12,19 +12,27 @@
 #
 # Each template has a target directory of its own, so that one of each can run
 # at once.
+#
+# An application is run, two of them for the one on Valkey, and the Worker in
+# Cloudflare's local runtime; a page of it that is open has to be told what is
+# added. Nothing is uploaded.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 root=$PWD
-[ $# -gt 0 ] || set -- askamastar-binary static-files static-container static-workers
+[ $# -gt 0 ] || set -- askamastar-binary askamastar-redis askamastar-workers static-files static-container static-workers
 cargo build --quiet --locked -p sando-cli
 sdo=$root/target/debug/sdo
 export WRANGLER_SEND_METRICS=false
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'stop; rm -rf "$work"' EXIT
 mkdir "$work/.cargo"
-printf '[patch.crates-io]\nsando = { path = "%s/crates/sando" }\n' "$root" > "$work/.cargo/config.toml"
+{
+  printf '[patch.crates-io]\nsando = { path = "%s/crates/sando" }\n' "$root"
+  # What this checkout takes from elsewhere than crates.io, a site does too.
+  sed -n '/^\[patch\.crates-io\]/,/^$/{/^[a-z]/p;}' Cargo.toml
+} > "$work/.cargo/config.toml"
 export MISE_TRUSTED_CONFIG_PATHS=$work MISE_CEILING_PATHS=$work
 
 fail() {
@@ -32,19 +40,54 @@ fail() {
   return 1
 }
 
-# The server alone, in a directory with nothing in it, answers with its page.
-check_binary() {
-  local name=$1 port=20347 page= empty server
+# Runs a command as one of this check's servers, which stop with it.
+servers=()
+serve() {
+  "$@" > "$work/served.log" 2>&1 &
+  servers+=($!)
+}
+
+# The binary alone, in a directory with nothing in it, on a port.
+serve_binary() {
+  local empty
   empty=$(mktemp -d "$work/empty.XXXXXX")
-  (cd "$empty" && SANDO_ADDR=127.0.0.1:$port exec "$work/$name/dist/$name") &
-  server=$!
-  for _ in $(seq 50); do
-    page=$(curl -fs "http://127.0.0.1:$port/") && break
-    sleep 0.1
-  done
-  kill "$server"
-  wait "$server" || true
-  grep -q '/style\.[0-9a-f]\{8\}\.css' <<< "$page" || fail "the binary's page links no hashed stylesheet"
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  serve env SANDO_ADDR="127.0.0.1:$2" REDIS_URL=redis://127.0.0.1:20350/ \
+    bash -c 'cd "$0" && exec "$1"' "$empty" "$PWD/dist/$1"
+}
+
+stop() {
+  [ ${#servers[@]} -eq 0 ] || kill "${servers[@]}" 2> /dev/null || true
+  wait
+  servers=()
+}
+
+# The page at an address, once something answers there.
+page() {
+  curl -fs --retry 60 --retry-delay 1 --retry-connrefused --max-time 5 "$1/"
+}
+
+# The two addresses serve one list: a page that is open on the first is sent
+# what is added through the second.
+check_list() {
+  local first=$1 second=$2 page seen ticket
+  page "$second" > /dev/null || fail "nothing answers on $second" || return 1
+  curl -fs --max-time 5 -o /dev/null -d title=Tea "$first/items" || fail "nothing can be added" || return 1
+  page=$(page "$first") || fail "nothing answers on $first" || return 1
+  grep -q 'Tea' <<< "$page" || fail "the page lacks what was added" || return 1
+  attribute() { grep -o "$1=\"[^\"]*\"" <<< "$page" | head -1 | cut -d'"' -f2; }
+  seen=$(attribute data-seen)
+  ticket=$(attribute data-ticket)
+  curl -sN --max-time 6 -H 'datastar-request: true' -H "last-event-id: $seen" -H "askamastar-ticket: $ticket" \
+    "$first/" > "$work/stream" &
+  local stream=$!
+  sleep 2
+  curl -fs --max-time 5 -o /dev/null -d title=Biscuits "$second/items"
+  wait "$stream" || true
+  grep -q Biscuits "$work/stream" || fail "an open page was not told of a change" || return 1
+  local css
+  css=$(grep -o '/style\.[0-9a-f]\{8\}\.css' <<< "$page" | head -1) || fail "no hashed stylesheet" || return 1
+  curl -fs --max-time 5 -D- -o /dev/null "$first$css" | grep -qi immutable || fail "the stylesheet is not cached"
 }
 
 # Every page, in dist/.
@@ -58,7 +101,20 @@ check_pages() {
 
 check() {
   case $1 in
-    askamastar-binary) check_binary "$1" ;;
+    askamastar-binary)
+      serve_binary "$1" 20347
+      check_list http://127.0.0.1:20347 http://127.0.0.1:20347
+      ;;
+    askamastar-redis)
+      serve mise exec -- valkey-server --bind 127.0.0.1 --port 20350 --save ''
+      serve_binary "$1" 20348
+      serve_binary "$1" 20349
+      check_list http://127.0.0.1:20348 http://127.0.0.1:20349
+      ;;
+    askamastar-workers)
+      serve mise exec -- wrangler dev --ip 127.0.0.1 --port 20351
+      check_list http://127.0.0.1:20351 http://127.0.0.1:20351
+      ;;
     static-files) check_pages && grep -q -i content-security-policy dist/_headers ;;
     static-container)
       check_pages || return 1
@@ -79,7 +135,9 @@ check() {
 failed=
 for site in "$@"; do
   echo "== $site" >&2
-  "$sdo" new "$work/$site" --template "${site%-*}" --deploy "${site##*-}" --no-git
+  chosen=(--template "${site%-*}" --deploy "${site##*-}")
+  [ "$site" != askamastar-redis ] || chosen=(--template askamastar --deploy binary --state redis)
+  "$sdo" new "$work/$site" "${chosen[@]}" --no-git
   cd "$work/$site"
   cp "$root/Cargo.lock" .
   sed -i.bak '/radiosilence\/sando"/d' mise.toml && rm mise.toml.bak
@@ -87,10 +145,12 @@ for site in "$@"; do
   export CARGO_TARGET_DIR=$root/target/new/${site%-*}
   if ! { mise install --quiet && mise run check && mise run build; }; then
     failed="$failed $site"
-  elif ! problem=$(check "$site"); then
-    echo "$site: $problem" >&2
+  elif ! check "$site" > "$work/problem"; then
+    echo "$site: $(cat "$work/problem")" >&2
+    [ ! -f "$work/served.log" ] || tail -20 "$work/served.log" >&2
     failed="$failed $site"
   fi
+  stop
   cd "$root"
 done
 if [ -n "$failed" ]; then

@@ -1,0 +1,40 @@
+[package]
+name = "askamastar-example"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# The Worker is the cdylib. The server and the tests link the rlib.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+askamastar.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["form", "query"] }
+sando = { workspace = true, features = ["assets"] }
+serde.workspace = true
+
+# The server, for sdo dev and the tests.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+sando = { workspace = true, features = ["listener"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+tower = { workspace = true, features = ["limit", "load-shed"] }
+tower-http = { workspace = true, features = ["catch-panic", "limit", "timeout"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+tower-service.workspace = true
+worker = { version = "0.9", features = ["axum", "http"] }
+
+[dev-dependencies]
+sando = { workspace = true, features = ["pipeline"] }
+tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

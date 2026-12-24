@@ -1,0 +1,131 @@
+//! Where the list is kept, and who is told when it changes. It is in a Redis
+//! or a Valkey, so every process that serves the site has the same list, and
+//! each tells its own open pages of what the others change.
+//!
+//! Every read and write is here, so keeping the list elsewhere changes this
+//! file and what opens it.
+
+use std::collections::{HashMap, HashSet};
+
+use askamastar::{Changes, Topics};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use redis::aio::ConnectionManager;
+use redis::{AsyncCommands as _, Client, RedisError};
+use serde::Serialize;
+
+/// What the processes tell each other through.
+const CHANNEL: &str = "askamastar-example";
+/// Each item's title, by its id.
+const TITLES: &str = "askamastar-example:titles";
+/// The ids of those that are done.
+const DONE: &str = "askamastar-example:done";
+/// The last id given.
+const LAST: &str = "askamastar-example:last";
+
+#[derive(Clone)]
+pub struct Item {
+    pub id: u32,
+    pub title: String,
+    pub done: bool,
+}
+
+/// What a page can follow.
+#[derive(Hash, Serialize)]
+enum Topic {
+    List,
+}
+
+#[derive(Clone)]
+pub struct Items {
+    redis: ConnectionManager,
+    topics: Topics<Topic>,
+}
+
+impl Items {
+    /// The list in the Redis that `REDIS_URL` names, or in the one on this
+    /// machine.
+    pub async fn open() -> anyhow::Result<Self> {
+        let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1/".to_owned());
+        Ok(Self {
+            redis: Client::open(url.as_str())?.get_connection_manager().await?,
+            topics: Topics::redis(&url, CHANNEL).map_err(anyhow::Error::from_boxed)?,
+        })
+    }
+
+    pub async fn all(&self) -> Result<Vec<Item>, Error> {
+        let (titles, done): (HashMap<u32, String>, HashSet<u32>) = redis::pipe()
+            .atomic()
+            .hgetall(TITLES)
+            .smembers(DONE)
+            .query_async(&mut self.redis.clone())
+            .await?;
+        let mut items: Vec<_> = titles
+            .into_iter()
+            .map(|(id, title)| Item {
+                id,
+                title,
+                done: done.contains(&id),
+            })
+            .collect();
+        items.sort_unstable_by_key(|item| item.id);
+        Ok(items)
+    }
+
+    /// Every change to the list, for a page that shows it.
+    pub fn changes(&self) -> Changes {
+        self.topics.follow([Topic::List])
+    }
+
+    pub async fn add(&self, title: &str) -> Result<(), Error> {
+        let mut redis = self.redis.clone();
+        let id: u32 = redis.incr(LAST, 1).await?;
+        let () = redis.hset(TITLES, id, title).await?;
+        self.changed();
+        Ok(())
+    }
+
+    pub async fn tick(&self, id: u32, done: bool) -> Result<(), Error> {
+        let mut redis = self.redis.clone();
+        let () = if done {
+            redis.sadd(DONE, id).await?
+        } else {
+            redis.srem(DONE, id).await?
+        };
+        self.changed();
+        Ok(())
+    }
+
+    pub async fn remove(&self, id: u32) -> Result<(), Error> {
+        let () = redis::pipe()
+            .atomic()
+            .hdel(TITLES, id)
+            .srem(DONE, id)
+            .query_async(&mut self.redis.clone())
+            .await?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Pages are told once the change is made, and read the list again.
+    fn changed(&self) {
+        self.topics.changed([Topic::List]);
+    }
+}
+
+/// What went wrong is logged, and the browser is told only that something did.
+#[derive(Debug)]
+pub struct Error(RedisError);
+
+impl From<RedisError> for Error {
+    fn from(error: RedisError) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        eprintln!("the list: {}", self.0);
+        StatusCode::SERVICE_UNAVAILABLE.into_response()
+    }
+}
