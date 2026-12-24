@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hello</title>
+    <link rel="canonical" href="{{ canonical }}">
+    <link rel="stylesheet" href="{{ stylesheet }}">
+  </head>
+  <body>
+    <h1>Hello{% if !name.is_empty() %}, {{ name }}{% endif %}</h1>
+    <form>
+      <label>Your name <input name="name" value="{{ name }}" autocomplete="given-name"></label>
+      <button>Say hello</button>
+    </form>
+  </body>
+</html>

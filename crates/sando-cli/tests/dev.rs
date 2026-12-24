@@ -55,7 +55,7 @@ impl Drop for Guard {
 /// The example as a package of its own in a temporary directory.
 fn site(workspace: &Path) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let example = workspace.join("examples/minimal");
+    let example = workspace.join("examples/axum");
     for relative in [
         "Sando.toml",
         "build.rs",
@@ -95,7 +95,7 @@ on = ["styles/**"]
         dir.path().join("Cargo.toml"),
         format!(
             r#"[package]
-name = "minimal"
+name = "axum-example"
 version = "0.0.0"
 edition = "2024"
 publish = false

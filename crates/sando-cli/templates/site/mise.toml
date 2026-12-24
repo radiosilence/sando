@@ -2,12 +2,12 @@
 # sdo-new: binary static
 rust = { version = "latest", components = "rustfmt,clippy" }
 # sdo-new: end
-# sdo-new: askamastar-workers
+# sdo-new: askamastar-workers minimal-workers
 rust = { version = "latest", components = "rustfmt,clippy", targets = "wasm32-unknown-unknown" }
 # Compiles the Worker, for sdo build.
 "cargo:worker-build" = "0.9"
 # sdo-new: end
-# sdo-new: askamastar-container
+# sdo-new: askamastar-container minimal-container
 # The targets are the image's: Linux on either kind of machine.
 rust = { version = "latest", components = "rustfmt,clippy", targets = "aarch64-unknown-linux-musl,x86_64-unknown-linux-musl" }
 # sdo-new: end
@@ -61,10 +61,10 @@ run = [
     "node styles/kit/kit-check.mjs templates src",
     # sdo-new: end
     "cargo clippy --all-targets -- -D warnings",
-    # sdo-new: askamastar-workers
+    # sdo-new: askamastar-workers minimal-workers
     "cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings",
     # sdo-new: end
-    # sdo-new: memory workers static
+    # sdo-new: memory workers static minimal
     "cargo test",
     # sdo-new: end
     # sdo-new: redis
@@ -98,7 +98,7 @@ ln -sfn "$(dirname "$manifest")" styles/kit
 description = "Write the templates' messages into every catalogue"
 run = "cargo run --quiet --bin messages"
 # sdo-new: end
-# sdo-new: askamastar-container
+# sdo-new: askamastar-container minimal-container
 
 [tasks.image]
 description = "Build the site for Linux, and an image that is it alone"
@@ -107,7 +107,7 @@ env = { CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER = "rust-lld", CARGO_TARGE
 run = """
 export CARGO_BUILD_TARGET=$(uname -m | sed s/arm64/aarch64/)-unknown-linux-musl
 sdo build
-docker build --file Dockerfile --tag askamastar-example dist
+docker build --file Dockerfile --tag SITE_NAME dist
 """
 
 [tasks.up]
@@ -118,7 +118,7 @@ run = ["mise run image", "docker compose up"]
 
 [tasks.image]
 description = "Build the site, and an image that serves it"
-run = ["sdo build", "docker build --file Dockerfile --tag static-example dist"]
+run = ["sdo build", "docker build --file Dockerfile --tag SITE_NAME dist"]
 # sdo-new: end
 # sdo-new: workers
 

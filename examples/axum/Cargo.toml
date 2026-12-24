@@ -1,0 +1,20 @@
+[package]
+name = "axum-example"
+description = "A site on sandō in several languages, which the end-to-end tests run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askama.workspace = true
+axum.workspace = true
+sando = { workspace = true, features = ["listener", "assets"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+
+[build-dependencies]
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

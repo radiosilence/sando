@@ -1,0 +1,1 @@
+- **`sdo new --template minimal` writes a server on axum and askama with one page.** It is deployed as a binary, in a container or as a Cloudflare Worker, and `--look koan` gives it the kōan web kit alone.

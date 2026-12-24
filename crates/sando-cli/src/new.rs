@@ -65,21 +65,23 @@ pub struct Options {
 enum Template {
     /// An application on askamastar, whose open pages keep themselves up to date.
     Askamastar,
+    /// A server on axum and askama, with one page and nothing else.
+    Minimal,
     /// A site written out as files, in one language or several, with Tailwind.
     Static,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum Deploy {
-    /// The server as one file, with its assets inside (askamastar).
+    /// The server as one file, with its assets inside (askamastar, minimal).
     Binary,
     /// dist/, for any host of static files (static).
     Files,
     /// An image: the server and a compose.yaml that runs it, or dist/ served by
     /// nano-web.
     Container,
-    /// Cloudflare Workers: the application in a Durable Object, or the static
-    /// site's files.
+    /// Cloudflare Workers: the application in a Durable Object, the minimal site
+    /// in a Worker alone, or the static site's files.
     Workers,
 }
 
@@ -122,6 +124,7 @@ impl Template {
     fn name(self) -> &'static str {
         match self {
             Self::Askamastar => "askamastar",
+            Self::Minimal => "minimal",
             Self::Static => "static",
         }
     }
@@ -130,6 +133,7 @@ impl Template {
     fn example(self) -> &'static str {
         match self {
             Self::Askamastar => "askamastar-example",
+            Self::Minimal => "minimal-example",
             Self::Static => "static-example",
         }
     }
@@ -137,7 +141,9 @@ impl Template {
     /// How it can be deployed.
     fn deployments(self) -> &'static [Deploy] {
         match self {
-            Self::Askamastar => &[Deploy::Binary, Deploy::Container, Deploy::Workers],
+            Self::Askamastar | Self::Minimal => {
+                &[Deploy::Binary, Deploy::Container, Deploy::Workers]
+            }
             Self::Static => &[Deploy::Files, Deploy::Container, Deploy::Workers],
         }
     }
@@ -158,7 +164,7 @@ impl Deploy {
         match (self, template) {
             (Self::Binary, _) => ("One binary", "the server, with its assets inside"),
             (Self::Files, _) => ("Files", "dist/, for any static host"),
-            (Self::Container, Template::Askamastar) => (
+            (Self::Container, Template::Askamastar | Template::Minimal) => (
                 "Containers",
                 "the server in an image, and a compose.yaml that runs it",
             ),
@@ -167,6 +173,9 @@ impl Deploy {
                 "Cloudflare Workers",
                 "in a Durable Object, which keeps its state",
             ),
+            (Self::Workers, Template::Minimal) => {
+                ("Cloudflare Workers", "in a Worker, which keeps nothing")
+            }
             (Self::Workers, Template::Static) => ("Cloudflare Workers", "dist/, as static assets"),
         }
     }
@@ -297,12 +306,17 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
                 "on askamastar: a server whose open pages keep themselves up to date",
             )
             .item(
+                Template::Minimal,
+                "A small server",
+                "on axum and askama: one page, and nothing else",
+            )
+            .item(
                 Template::Static,
                 "A static site",
                 "askama templates written out as files, with Tailwind",
             )
             .interact()?,
-        None => bail!("--template is needed: askamastar or static"),
+        None => bail!("--template is needed: askamastar, minimal or static"),
     };
     package(&name, template)?;
 
@@ -365,8 +379,10 @@ fn choose(options: Options, asking: bool) -> anyhow::Result<(PathBuf, Site)> {
     };
 
     let locales = match (template, options.locales) {
-        (Template::Askamastar, None) => Vec::new(),
-        (Template::Askamastar, Some(_)) => bail!("--locales is for --template static"),
+        (Template::Askamastar | Template::Minimal, None) => Vec::new(),
+        (Template::Askamastar | Template::Minimal, Some(_)) => {
+            bail!("--locales is for --template static")
+        }
         (Template::Static, Some(locales)) => locales,
         (Template::Static, None) if asking => {
             let locales: String =
@@ -603,7 +619,11 @@ impl Site {
                     .into();
                 text = config.to_string();
             }
-            "mise.toml" => text = text.replace("SANDO_VERSION", env!("CARGO_PKG_VERSION")),
+            "mise.toml" => {
+                text = text
+                    .replace("SANDO_VERSION", env!("CARGO_PKG_VERSION"))
+                    .replace("SITE_NAME", &self.name);
+            }
             _ => {}
         }
         Ok(renamed(&text, self.template.example(), &self.name))
@@ -839,7 +859,7 @@ mod tests {
     use super::*;
 
     fn every_site(name: &str) -> impl Iterator<Item = Site> {
-        [Template::Askamastar, Template::Static]
+        [Template::Askamastar, Template::Minimal, Template::Static]
             .into_iter()
             .flat_map(|template| template.deployments().iter().map(move |to| (template, *to)))
             .flat_map(|(template, deploy)| {
@@ -859,7 +879,7 @@ mod tests {
                 state,
                 look,
                 locales: match template {
-                    Template::Askamastar => Vec::new(),
+                    Template::Askamastar | Template::Minimal => Vec::new(),
                     Template::Static => vec!["en-GB".to_owned(), "fr-FR".to_owned()],
                 },
             })
@@ -885,6 +905,7 @@ mod tests {
                     &site.template.example().replace('-', "_"),
                     "sdo-new:",
                     "SANDO_VERSION",
+                    "SITE_NAME",
                     "workspace",
                 ] {
                     assert!(!text.contains(left), "{site:?}: {path} has {left}");
@@ -906,6 +927,7 @@ mod tests {
             assert_eq!(has("wrangler.toml", "name = \"site\""), workers);
             assert_eq!(has("mise.toml", "[tasks.deploy]"), workers);
             let is_static = site.template == Template::Static;
+            let askamastar = site.template == Template::Askamastar;
             let container = site.deploy == Deploy::Container;
             assert_eq!(has("Dockerfile", "nano-web"), container && is_static);
             assert_eq!(
@@ -913,6 +935,8 @@ mod tests {
                 container && !is_static
             );
             assert_eq!(has("mise.toml", "[tasks.image]"), container);
+            assert_eq!(has("mise.toml", "--tag site dist"), container);
+            assert_eq!(has("Cargo.toml", "askamastar = "), askamastar);
             let redis = site.state == Some(State::Redis);
             assert_eq!(
                 has("compose.yaml", "image: ${IMAGE:-site}"),
@@ -949,7 +973,11 @@ mod tests {
             assert_eq!(has("Sando.toml", "headers = true"), is_static && !container);
             assert_eq!(has("Sando.toml", "as = \"binary\""), !workers && !is_static);
             assert_eq!(has("Sando.toml", "as = \"worker\""), workers && !is_static);
-            assert_eq!(has("src/worker.rs", "Site"), workers && !is_static);
+            assert_eq!(has("src/worker.rs", "Site"), workers && askamastar);
+            assert_eq!(
+                has("src/lib.rs", "worker::event"),
+                workers && !is_static && !askamastar
+            );
             assert_eq!(has("src/items.rs", "Topics::redis"), redis);
             assert_eq!(has("Cargo.toml", "\nredis = "), redis);
         }

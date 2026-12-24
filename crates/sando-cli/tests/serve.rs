@@ -84,7 +84,7 @@ fn serve_builds_and_runs_the_example_until_sigterm() {
     let mut sdo = Guard(
         Command::new(env!("CARGO_BIN_EXE_sdo"))
             .args(["serve", "--addr", &addr.to_string()])
-            .current_dir(workspace.join("examples/minimal"))
+            .current_dir(workspace.join("examples/axum"))
             .env("CARGO_TARGET_DIR", workspace.join("target/e2e"))
             .stderr(Stdio::piped())
             .spawn()
