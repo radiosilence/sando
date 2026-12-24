@@ -222,7 +222,7 @@ source = "content/cv.typ"
 sando = "0.6"
 
 [build-dependencies]
-sando = { version = "0.5", features = ["build"] }
+sando = { version = "0.6", features = ["build"] }
 ```
 
 The default feature is `listener`; `assets` adds `sando::Assets`.

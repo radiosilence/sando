@@ -5,7 +5,9 @@
 //! Directories are watched one by one rather than recursively, so an ignored
 //! tree costs nothing: inotify needs a watch for every directory, and
 //! `target/` alone can hold tens of thousands. A directory created later is
-//! watched when its creation is seen.
+//! watched when its creation is seen. On macOS each tree is watched whole
+//! instead, and what is in no directory that would be watched is passed over:
+//! see [`WHOLE`].
 //!
 //! Events arrive in bursts (an editor's save is a write, a rename and a
 //! metadata change), so they are gathered until the files have been quiet
@@ -29,6 +31,12 @@ use tokio::time::Instant;
 const QUIET: Duration = Duration::from_millis(40);
 /// The longest a batch waits for quiet, for a tool that writes continuously.
 const LONGEST: Duration = Duration::from_millis(300);
+
+/// Whether a tree is watched as one. FSEvents sees all of a tree whatever it is
+/// asked, and keeps every directory above each path it is given open, so a
+/// repository of a thousand directories, given one by one, came to more open
+/// files (10,240) than macOS lets a process have and still start another.
+const WHOLE: bool = cfg!(target_os = "macos");
 
 /// Starts watching, returning batches of changed paths, each canonical.
 ///
@@ -75,20 +83,32 @@ pub fn spawn(
     );
     dirs.sort();
     dirs.dedup();
-    add(&mut watcher, &mut watched, dirs)?;
+    if WHOLE {
+        let trees = walked.iter().cloned().map(PathOp::watch_recursive);
+        watcher
+            .update_paths(trees.collect())
+            .map_err(|error| anyhow::anyhow!("watching {error:?}"))?;
+    }
+    add(&mut watcher, &mut watched, &walked, dirs)?;
 
     let (batches, receiver) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut warned = false;
         while let Some(first) = events.recv().await {
             let mut paths = BTreeSet::new();
-            collect(first, &mut paths, &mut warned);
+            if !collect(first, &watched, &mut paths, &mut warned) {
+                continue;
+            }
             let deadline = Instant::now() + LONGEST;
-            loop {
-                let wait = QUIET.min(deadline.saturating_duration_since(Instant::now()));
-                match tokio::time::timeout(wait, events.recv()).await {
-                    Ok(Some(event)) => collect(event, &mut paths, &mut warned),
-                    Ok(None) | Err(_) => break,
+            let mut quiet = Instant::now() + QUIET;
+            // The clock is read each time round, since a build writing to an
+            // ignored directory of a tree watched whole always has another.
+            while Instant::now() < quiet.min(deadline)
+                && let Ok(Some(event)) =
+                    tokio::time::timeout_at(quiet.min(deadline), events.recv()).await
+            {
+                if collect(event, &watched, &mut paths, &mut warned) {
+                    quiet = Instant::now() + QUIET;
                 }
             }
             let mut found = Vec::new();
@@ -130,7 +150,7 @@ pub fn spawn(
                 }
                 changed.push(path);
             }
-            if let Err(error) = add(&mut watcher, &mut watched, found) {
+            if let Err(error) = add(&mut watcher, &mut watched, &walked, found) {
                 crate::status::warn(format_args!("{error:#}"));
             }
             if !changed.is_empty() && batches.send(changed).is_err() {
@@ -141,29 +161,49 @@ pub fn spawn(
     Ok(receiver)
 }
 
+/// Watches `dirs`, but for those in one of `trees` that is watched whole.
 fn add(
     watcher: &mut RecommendedWatcher,
     watched: &mut HashSet<PathBuf>,
-    dirs: Vec<PathBuf>,
+    trees: &[PathBuf],
+    mut dirs: Vec<PathBuf>,
 ) -> anyhow::Result<()> {
+    watched.extend(dirs.iter().cloned());
+    dirs.retain(|dir| !WHOLE || !trees.iter().any(|tree| dir.starts_with(tree)));
     if dirs.is_empty() {
         return Ok(());
     }
-    watched.extend(dirs.iter().cloned());
     watcher
         .update_paths(dirs.into_iter().map(PathOp::watch_non_recursive).collect())
         .map_err(|error| anyhow::anyhow!("watching {error:?}"))
 }
 
-fn collect(event: notify::Result<notify::Event>, paths: &mut BTreeSet<PathBuf>, warned: &mut bool) {
+/// Adds the paths of `event` that are one of the directories `watched` or are
+/// in one, and returns whether there were any.
+fn collect(
+    event: notify::Result<notify::Event>,
+    watched: &HashSet<PathBuf>,
+    paths: &mut BTreeSet<PathBuf>,
+    warned: &mut bool,
+) -> bool {
     match event {
-        Ok(event) if !matches!(event.kind, EventKind::Access(_)) => paths.extend(event.paths),
-        Ok(_) => {}
-        Err(error) if !*warned => {
-            *warned = true;
-            crate::status::warn(format_args!("the file watcher reported: {error}"));
+        Ok(event) if !matches!(event.kind, EventKind::Access(_)) => {
+            let near = |path: &PathBuf| {
+                watched.contains(path) || path.parent().is_some_and(|dir| watched.contains(dir))
+            };
+            let mut found = event.paths.into_iter().filter(near).peekable();
+            let any = found.peek().is_some();
+            paths.extend(found);
+            any
         }
-        Err(_) => {}
+        Ok(_) => false,
+        Err(error) => {
+            if !*warned {
+                *warned = true;
+                crate::status::warn(format_args!("the file watcher reported: {error}"));
+            }
+            false
+        }
     }
 }
 
@@ -399,6 +439,65 @@ mod tests {
         until(&mut batches, &old).await;
         std::fs::remove_file(&new).expect("its removal");
         until(&mut batches, &new).await;
+    }
+
+    #[tokio::test]
+    async fn an_ignored_directory_written_to_without_end_holds_no_change_back() {
+        let dir = site();
+        let root = dir.path().canonicalize().expect("the site");
+        let staging = root.join("target/sando/dev/assets");
+        let mut batches =
+            spawn(std::slice::from_ref(&root), &[], &staging, Vec::new()).expect("a watcher");
+        let busy = root.join("target/debug");
+        std::fs::create_dir(&busy).expect("a directory");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (busy, done) = (busy.clone(), done.clone());
+            move || {
+                for n in 0.. {
+                    if done.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    std::fs::write(busy.join(format!("{}", n % 50)), "").expect("a file");
+                }
+            }
+        });
+
+        // In a directory made since, too.
+        let made = root.join("src/pages");
+        std::fs::create_dir(&made).expect("a directory");
+        let mut changed = until(&mut batches, &made).await;
+        let page = made.join("index.rs");
+        std::fs::write(&page, "").expect("a file");
+        changed.extend(until(&mut batches, &page).await);
+        std::fs::write(staging.join("style.css"), "").expect("a file");
+        changed.extend(until(&mut batches, &staging.join("style.css")).await);
+
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().expect("the writer");
+        assert!(
+            !changed.iter().any(|path| path.starts_with(&busy)),
+            "{changed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_can_be_started_while_a_large_repository_is_watched() {
+        let dir = site();
+        let root = dir.path().canonicalize().expect("the site");
+        let deep = root.join("a/b/c/d/e/f/g/h");
+        for n in 0..1_300 {
+            std::fs::create_dir_all(deep.join(n.to_string())).expect("a directory");
+        }
+        let staging = root.join("target/sando/dev/assets");
+        let mut batches =
+            spawn(std::slice::from_ref(&root), &[], &staging, Vec::new()).expect("a watcher");
+
+        let ran = std::process::Command::new("true").output();
+        assert!(ran.expect("a program started").status.success());
+        let file = deep.join("1299/file");
+        std::fs::write(&file, "").expect("a file");
+        until(&mut batches, &file).await;
     }
 
     #[tokio::test]
