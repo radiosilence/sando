@@ -219,7 +219,7 @@ source = "content/cv.typ"
 
 ```toml
 [dependencies]
-sando = "0.5"
+sando = "0.6"
 
 [build-dependencies]
 sando = { version = "0.5", features = ["build"] }

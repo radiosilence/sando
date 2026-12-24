@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- **An askamastar example.** `examples/askamastar` is a list whose open pages keep themselves up to date, and `mise run browser` edits it under `sdo dev` in Chrome.
+- **`[app].args` gives the package's binary its arguments,** in `sdo dev`, `sdo serve` and `sdo build`.
+- **`[dev].overlap = false` runs one instance at a time.** For an app that binds a second port, locks its data or signs in somewhere once: `sdo dev` stops it before starting the next, and requests wait in between.
+- **An app reads assets built into it.** `sando::Assets::load(EMBEDDED)` has those `sdo build` compiled in, and in any other build those in `SANDO_ASSETS`. `sando` compiles for `wasm32-unknown-unknown`.
+- **`sdo build` makes one binary, or a Cloudflare Worker.** `[build].as`, or `--as`, is `pages`, `binary` or `worker`. A binary has its assets inside and needs nothing beside it; a Worker is compiled by worker-build, with its assets in `dist/` for Cloudflare to serve.
+- **`[prerender].headers` writes `_headers`,** so that Cloudflare or Netlify serves the pages and assets with the headers the app answered with.
+- **`[prerender].not_found` writes a `404.html`** from the page the app answers with for an address it does not have, one for each locale if the path names `{locale}`.
+- **`sdo new`.** Writes a site to start from, an application on askamastar or a static site with Tailwind and gettext, set up to be deployed as one binary, as files, in a container or on Cloudflare Workers.
+- **A static example.** `examples/static` is a site to prerender, in three languages, with its stylesheet from Tailwind and a page for addresses that are not there.
+- **Applications on Workers, in containers, and as several processes.** `sdo new --template askamastar` takes `--deploy workers`, for a site that runs in one Durable Object and keeps its state there; `--deploy container`, for an image of the server alone with a `compose.yaml` that runs it; and `--state redis`, for one that several processes serve from a Redis or a Valkey, each telling its own open pages what the others change.
+
+### Changed
+
+- **`sando::Assets::dir` returns an `Option`,** since assets built into the program are in no directory.
+
+### Fixed
+
+- **`sdo dev` works with askamastar.** Its overlay stays when Datastar patches the whole page, so a build error no longer vanishes at the next live update, and an element under `askamastar::keep` is left alone by a rebuild.
+- **A file named in `[dev].watch` from outside the site is watched.** A directory was, but a change to a single file did nothing.
+- **`sdo dev` takes no notice of a file that comes and goes within a moment,** such as the temporary one that `ln -sfn` makes beside the link, which had a step run without end. A step whose lasting output matches its own `on` still runs again.
+
+### Internal
+
+- **Pull requests run the checks on Linux and build nothing.** The crates are packaged and `sdo` is built for every platform on pushes to main that change the code.
+- **Dependencies are updated.** Every crate moves to its newest compatible release that is at least three days old.
+- **Pull requests skip the security audit.** Pull requests run formatting, lint and tests; the security audit runs on `main`.
+- **Git hooks shared from repo-tools.** `hk.pkl` replaces `lefthook.yml` and amends the hooks every Rust repository uses, so a fix to them reaches this one without a pull request. Commits now set unstaged changes aside while formatting, and check staged workflows and scripts with actionlint and shellcheck. Run `mise run setup:hooks` to install them.
+
 ## 0.5.1
 
 ### Added

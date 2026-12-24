@@ -4,7 +4,7 @@ members = ["crates/*", "examples/minimal", "examples/datastar", "examples/askama
 resolver = "3"
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/radiosilence/sando"
@@ -12,7 +12,7 @@ repository = "https://github.com/radiosilence/sando"
 [workspace.dependencies]
 # The CLI is published against the library at the same version, so the
 # version here moves with [workspace.package] (mise-tasks/versions).
-sando = { path = "crates/sando", version = "0.5.1", default-features = false }
+sando = { path = "crates/sando", version = "0.6.0", default-features = false }
 anyhow = "1"
 askama = "0.16"
 askamastar = "0.6"
