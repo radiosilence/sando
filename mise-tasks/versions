@@ -7,7 +7,8 @@ sando at that version, so every place that states it must agree:
 
 - Cargo.toml, `[workspace.package] version` (every crate inherits it);
 - Cargo.toml, the `version` of `sando` in `[workspace.dependencies]`, which
-  is what sando-cli's published manifest asks crates.io for.
+  is what sando-cli's published manifest asks crates.io for;
+- README.md, the `sando` a site is shown depending on, as major.minor.
 
 The lockfile's entries for the workspace's crates follow the manifests;
 `cargo update --workspace` (run by `mise run release`) writes them, and
@@ -26,6 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "Cargo.toml"
+README = ROOT / "README.md"
 VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 
 PLACES = {
@@ -36,6 +38,12 @@ PLACES = {
         r'(^\[workspace\.dependencies\]\n(?:(?!^\[).*\n)*?^sando = \{[^}\n]*version = ")([^"]*)(")', re.MULTILINE
     ),
 }
+
+SHOWN = re.compile(r'(^sando = (?:\{ version = )?")(\d+\.\d+)(")', re.MULTILINE)
+
+
+def minor(version: str) -> str:
+    return version.rsplit(".", 1)[0]
 
 
 def versions(text: str) -> dict[str, str]:
@@ -58,6 +66,7 @@ def main() -> None:
         for pattern in PLACES.values():
             text = pattern.sub(lambda m: m.group(1) + version + m.group(3), text, count=1)
         MANIFEST.write_text(text)
+        README.write_text(SHOWN.sub(lambda m: m.group(1) + minor(version) + m.group(3), README.read_text()))
     elif arguments:
         sys.exit(__doc__)
 
@@ -65,7 +74,11 @@ def main() -> None:
     if len(set(found.values())) != 1:
         listing = "\n".join(f"  {name}: {version}" for name, version in found.items())
         sys.exit(f"the versions disagree:\n{listing}\nset them together with mise-tasks/versions --set X.Y.Z")
-    print(f"every version states {next(iter(found.values()))}")
+    version = next(iter(found.values()))
+    shown = [match.group(2) for match in SHOWN.finditer(README.read_text())]
+    if not shown or set(shown) != {minor(version)}:
+        sys.exit(f"README.md shows sando at {shown}, not {minor(version)}: set it with mise-tasks/versions --set {version}")
+    print(f"every version states {version}")
 
 
 if __name__ == "__main__":
