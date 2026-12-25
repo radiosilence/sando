@@ -1,7 +1,8 @@
 //! What a file's name says: the address of what is in it, and the module it is.
 //!
 //! The names are TanStack Router's, as its physical file routes read them. A
-//! folder and a `.` both separate segments, `$slug` is a parameter, `index` is
+//! folder and a `.` both separate segments, `$slug` is a parameter, `$` alone is
+//! all that is left of the address, `index` is
 //! the address of its folder, `route` is its folder itself, a segment in
 //! parentheses or that begins with `_` is in no address, `[x]` is `x` whatever
 //! it would mean, and a file or folder that begins with `-` has no address of
@@ -46,6 +47,8 @@ pub struct Part {
 enum Segment {
     Fixed(String),
     Param(String),
+    /// All that is left of the address: `$`.
+    Splat,
     /// In no address: `_signed_in` or `(shop)`.
     Pathless(String),
     Group(String),
@@ -107,6 +110,16 @@ impl Name {
                         address.push_str(name.strip_suffix('_').unwrap_or(&name));
                         address.push('}');
                         module.push(part(name));
+                    }
+                    Segment::Splat if !ends => {
+                        return Err(
+                            "a `$` alone is all that is left of an address, so no page is below it"
+                                .to_owned(),
+                        );
+                    }
+                    Segment::Splat => {
+                        address.push_str("/{*splat}");
+                        module.push(part("splat".to_owned()));
                     }
                     Segment::Pathless(name) => {
                         kind = Kind::Around;
@@ -208,10 +221,7 @@ impl Written {
             && first == Some('$')
         {
             if name.is_empty() {
-                return Err(
-                    "an address of askamastar's names each of its segments, so none is a `$` alone"
-                        .to_owned(),
-                );
+                return Ok(Segment::Splat);
             }
             if syn::parse_str::<syn::Ident>(name).is_err() {
                 return Err(format!("`${name}` is no name for a field"));
@@ -298,6 +308,15 @@ mod tests {
                 "books_::slug::edit",
                 Kind::Route,
             ),
+            ("$.rs", "/{*splat}", "splat", Kind::Route),
+            ("files/$.rs", "/files/{*splat}", "files::splat", Kind::Route),
+            ("files.$.rs", "/files/{*splat}", "files::splat", Kind::Route),
+            (
+                "files/$/-listed.rs",
+                "/files/{*splat}",
+                "files::splat::_listed",
+                Kind::Beside,
+            ),
             ("sign-out.rs", "/sign-out", "sign_out", Kind::Route),
             ("robots[.]txt.rs", "/robots.txt", "robots_txt", Kind::Route),
             ("[index].rs", "/index", "index", Kind::Route),
@@ -365,7 +384,8 @@ mod tests {
             ("mod.rs", "no `mod.rs` here"),
             ("books/mod.rs", "no `mod.rs` here"),
             ("route.rs", "is `index.rs`"),
-            ("$.rs", "none is a `$` alone"),
+            ("files/$/edit.rs", "no page is below it"),
+            ("files.$.edit.rs", "no page is below it"),
             ("$2.rs", "no name for a field"),
             ("$type.rs", "no name for a field"),
             ("post-{$id}.rs", "a parameter is a whole segment"),

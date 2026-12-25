@@ -1,0 +1,1 @@
+- **`$.rs` is the page at every address below its folder.** What is left of the path is in its field `splat`.

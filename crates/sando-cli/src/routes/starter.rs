@@ -128,6 +128,7 @@ fn page(name: &Name, template: &str, root: &str, site: Option<Site>) -> String {
     let params: Vec<_> = address
         .split('/')
         .filter_map(|segment| segment.strip_prefix('{')?.strip_suffix('}'))
+        .map(|name| name.trim_start_matches('*'))
         .collect();
     let fields = if params.is_empty() {
         ";".to_owned()
@@ -302,6 +303,7 @@ mod tests {
             ("/books/{slug}", "BooksSlug"),
             ("/books/{slug}/edit", "Edit"),
             ("/{name}", "Name"),
+            ("/files/{*splat}", "FilesSplat"),
             ("/404", "Page404"),
             ("/state", "StatePage"),
             ("/robots.txt", "RobotsTxt"),

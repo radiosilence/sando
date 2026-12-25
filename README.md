@@ -147,9 +147,10 @@ With a `[routes]` table in `Sando.toml`, `sdo` writes the router of an askamasta
 |---|---|
 | `index.rs` | The page at `/` |
 | `books/$slug.rs` or `books.$slug.rs` | The page at `/books/{slug}` |
+| `files/$.rs` | The page at every address below `/files`, with what is left of it in `splat` |
 | `books/$slug/-actions.rs` | More of that page, as what its forms do, at no address of its own |
 | `_signed-in.rs` | What is around the pages in `_signed-in/`, which is in no address |
-| `__root.rs` | What every page has around it, and what a page is loaded from |
+| `__root.rs` | What every page has around it, what a page is loaded from, and in `not_found` what is said where there is none |
 
 ```
 $ sdo routes
@@ -164,7 +165,7 @@ The other names, and what a file has in it, are in [askamastar's reference](http
 - **`sdo dev` writes the router at every change.** A new file that is empty becomes a page at the address of its name, with a template, in the site's layout where that is as `sdo new` writes it. A page whose file is moved gets the address of its new name, and so does what is under its old one in the files beside it.
 - **`sdo build` and `sdo serve` write the router and no other file,** and `sdo check` writes nothing: it fails if the router is not what the files say. A site runs it in CI, since rustc passes over a file that nothing names.
 - **`sdo routes` does once what `sdo dev` does.** It takes directories of routes as well, for a repository that has some without a `Sando.toml`, and writes nothing with `--check`.
-- **What does not make a router is an error with its file and line:** two files for one address, a route that is not under the address of its file, one that nothing answers, a `layer` that is not `pub`.
+- **What does not make a router is an error with its file and line:** two files for one address, a `$.rs` beside a `$slug`, which axum cannot tell apart, a route that is not under the address of its file, one that nothing answers, a `layer` that is not `pub`.
 - **The router is committed,** so cargo and an editor need no `sdo`. A merge conflict in it is settled by `sdo routes`.
 
 ## Assets

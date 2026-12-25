@@ -219,7 +219,7 @@ pub fn router() -> ::axum::Router<__root::Context> {
                 .handle(_signed_in::library::_actions::apply::apply)  // POST /library/apply
             ))
         ))
-        .fallback(__root::not_found)
+        .nowhere(__root::not_found)
     )
 }
 "#;
@@ -478,7 +478,11 @@ fn what_cannot_be_a_router_says_why() {
             "#[get(\"/cover\")]\npub struct Cover;".to_owned(),
             "nothing in this file answers for `Cover`",
         ),
-        ("$.rs", String::new(), "none is a `$` alone"),
+        (
+            "books/$.rs",
+            page("/books/{*splat}", "Rest", ""),
+            "is all that is left of an address after `/books`",
+        ),
         (
             "__root.rs",
             "pub type Context = App;\nasync fn not_found() {}".to_owned(),
