@@ -1,0 +1,1 @@
+- **A site of `sdo new` is on askamastar 0.9,** which moves the items of a list that change places and leaves open what somebody opened.
