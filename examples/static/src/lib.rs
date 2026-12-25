@@ -6,8 +6,8 @@ mod routes;
 use std::path::Path;
 use std::sync::Arc;
 
-use askama_gettext::Catalogs;
-use askamastar::RouterExt as _;
+use askama_gettext::{Catalogs, Translator};
+use askamastar::{DrawError, RouterExt as _};
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::map_response;
@@ -23,6 +23,12 @@ pub struct Site {
     assets: Assets,
     catalogs: Arc<Catalogs>,
     locale: &'static Locale,
+}
+
+impl Site {
+    fn translator(&self) -> Translator<'_> {
+        Translator::new(&self.catalogs, self.locale.code)
+    }
 }
 
 /// The same pages at the path of each language.
@@ -47,6 +53,7 @@ pub fn router(assets: Assets) -> anyhow::Result<Router> {
     }
     Ok(router
         .fallback_service(assets.service())
+        .layer(map_response(explain))
         .layer(map_response(secure)))
 }
 
@@ -68,6 +75,14 @@ async fn secure(mut response: Response) -> Response {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+/// Says why a page could not be drawn, which whoever asked for it is not told.
+async fn explain(response: Response) -> Response {
+    if let Some(DrawError(error)) = response.extensions().get() {
+        eprintln!("drawing a page: {error}");
     }
     response
 }

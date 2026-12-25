@@ -1,6 +1,6 @@
 # sandō
 
-A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` runs it, brings every change into the open page in place during development, and builds it to be deployed: crawled into static pages, as one binary, or as a Cloudflare Worker. sandō adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware.
+A toolchain for server-rendered sites, written for Rust and [askama](https://github.com/askama-rs/askama) and usable with a server in any language. It follows Vite's model rather than Next's: the app is an ordinary program that serves HTTP, and `sdo` runs it, brings every change into the open page in place during development, and builds it to be deployed: crawled into static pages, as one binary, or as a Cloudflare Worker. sandō adds no route macros, handler traits or app struct; the app owns its router, handlers, templates and middleware. For a site on [askamastar](https://askamastar.radiosilence.dev) it can write the router from the files that the pages are in ([Routes](#routes)).
 
 ## Why
 
@@ -38,7 +38,7 @@ Where an application keeps its state follows from how it runs, since each open p
 
 `--look koan` draws any of them with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its colours and type, in a stylesheet that Tailwind compiles from the crate's source, and in an application its controls. Without it a site has a short stylesheet of its own. With `--template minimal` it is the kit and nothing else, and with `askamastar` the two together.
 
-In each, `src/routes.rs` lists the files of `src/routes/`, and a file there is named for the address of its page, as [askamastar recommends](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files) in TanStack Router's names: `index.rs` is `/`, and `items/id.rs` would be `/items/{id}`. What a page is made of is beside it, in files that begin with `_`.
+The pages of `askamastar` and `static` are in `src/routes/`, each in the file that is named for its address, and `sdo` writes the router: an empty `src/routes/about.rs` is a page at `/about` as soon as it is there ([Routes](#routes)).
 
 Every template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 
@@ -99,7 +99,8 @@ When something already listens on the address, which would answer for the app, `
 |---|---|
 | `sdo new [DIR]` | Writes a new site ([Starting a site](#starting-a-site)). |
 | `sdo dev [--port PORT] [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
-| `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. |
+| `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. It fails if the router of `[routes]` is not what its files say. |
+| `sdo routes [DIR]... [--check]` | Writes that router, and lists every address with its file and what answers there ([Routes](#routes)). |
 | `sdo build [--as KIND]` | Publishes the assets, builds the app in release mode and makes what is deployed, in `dist/` beside `Sando.toml`: `pages`, by running it and crawling it (below), or a `binary` or a `worker` ([Deploying](#deploying)). `--as` is over `[build].as`. |
 | `sdo serve [--port PORT] [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
@@ -117,6 +118,7 @@ One `sdo dev` runs for a site at a time, since a second would write to the same 
 | A template edit that changes only literal text: a class, some copy, a wrapper element | Shown at once, patched into the pages the running app renders, while cargo rebuilds. askama copies literal text into its output byte for byte, which is what makes the patch safe; the rebuilt app's own render replaces it. |
 | Anything cargo compiles: Rust, templates, `Sando.toml` | Rebuilt, started, switched to. `sdo` also reads `Sando.toml` again itself, restaging the assets and restarting the steps. |
 | Any other file that git does not ignore, beside `Sando.toml`, in the app's package or in a package it depends on by path (wherever that is): Typst or Markdown read at startup, catalogues, fonts | cargo reports nothing to compile, so the app is restarted from the same binary. No list of the files an app reads is needed. An app run by `[app].command` has no cargo to ask, and is rebuilt and restarted. |
+| A file among those of `[routes]` | The router is written first ([Routes](#routes)), and then it is as for anything cargo compiles. |
 | An asset, or what a step writes into the staging directory | Republished; no restart. `sando::Assets` re-reads the manifest in a debug build. |
 | A file or directory in `[dev].watch`: content the app reads from outside the site, such as documentation elsewhere in the repository | The app is restarted, as for a file beside `Sando.toml`. A file named there is watched alone, not the directory it is in. |
 | A file matching a step's `on` | The step's `dev` command runs; a `watch` command runs for the whole session and sees it itself. The file is the step's, so when cargo compiles nothing for it the app is left running. |
@@ -136,6 +138,32 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 ```
+
+## Routes
+
+With a `[routes]` table in `Sando.toml`, `sdo` writes the router of an askamastar site from the files of its pages, as TanStack Router does. A file in `src/routes/` is named for the address of its page, and `src/routes.rs`, beside that directory, is the module of them all, with a `router()` that has every route in them:
+
+| File | What it is |
+|---|---|
+| `index.rs` | The page at `/` |
+| `books/$slug.rs` or `books.$slug.rs` | The page at `/books/{slug}` |
+| `books/$slug/-actions.rs` | More of that page, as what its forms do, at no address of its own |
+| `__root.rs` | What every page has around it, and what a page is loaded from |
+
+```
+$ sdo routes
+GET   /                   index.rs           List
+POST  /items              index/-actions.rs  add
+POST  /items/{id}/tick    index/-actions.rs  tick
+```
+
+The other names, and what a file has in it, are in [askamastar's reference](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files).
+
+- **`sdo dev` writes the router at every change.** A new file that is empty becomes a page at the address of its name, with a template, in the site's layout where that is as `sdo new` writes it. A page whose file is moved gets the address of its new name, and so does what is under its old one in the files beside it.
+- **`sdo build` and `sdo serve` write the router and no other file,** and `sdo check` writes nothing: it fails if the router is not what the files say. A site runs it in CI, since rustc passes over a file that nothing names.
+- **`sdo routes` does once what `sdo dev` does.** It takes directories of routes as well, for a repository that has some without a `Sando.toml`, and writes nothing with `--check`.
+- **What does not make a router is an error with its file and line:** two files for one address, a route that is not under the address of its file, one that nothing answers.
+- **The router is committed,** so cargo and an editor need no `sdo`. A merge conflict in it is settled by `sdo routes`.
 
 ## Assets
 
@@ -209,6 +237,9 @@ origin = "https://example.com"   # for canonical links and other URLs that leave
 package = "hello"                # a cargo package, with `bin` when it has several;
 ready = "/healthz"               # or `command` (and `build`) for a server in any language
 args = ["--headless"]            # what the package's binary is run with
+
+[routes]                         # an askamastar site's, whose router `sdo` writes
+dir = "src/routes"               # the default; the router is src/routes.rs
 
 [assets]
 dir = "assets"                   # copied into the staging directory

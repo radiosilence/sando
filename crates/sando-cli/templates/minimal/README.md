@@ -10,16 +10,14 @@ mise run check   # formatting, lints, templates and tests
 
 | | |
 |---|---|
-| `src/routes.rs` | Where everything is: which files `src/routes/` has |
-| `src/routes/index.rs` | The page at `/`. A file there is named for the address of its page, so `items/id.rs` is for `/items/{id}` |
-| `src/lib.rs` | The site around its pages, and the headers its responses carry |
+| `src/lib.rs` | The router, the page, and the headers its responses carry |
 <!-- sdo-new: binary container -->
 | `src/main.rs` | The server, and how it stops |
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
 | `src/main.rs` | The site as a server, for `mise run dev` |
 <!-- sdo-new: end -->
-| `templates/`, `assets/` | What the pages are drawn with, the templates in folders named as in `src/routes/`. An asset is named with `Assets::href`, which gives its published address |
+| `templates/`, `assets/` | What the page is drawn with. An asset is named with `Assets::href`, which gives its published address |
 <!-- sdo-new: koan -->
 | `styles/app.css` | The stylesheet, for Tailwind, over the kōan web kit's |
 <!-- sdo-new: end -->

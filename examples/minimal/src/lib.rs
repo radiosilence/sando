@@ -1,5 +1,4 @@
-//! One page, drawn by a template, which is in `routes/`. This is the site, given
-//! its assets.
+//! One page, drawn by a template. This is the site, given its assets.
 // sdo-new: binary container
 //! `main.rs` serves it.
 // sdo-new: end
@@ -7,23 +6,58 @@
 //! `fetch` answers for it on Cloudflare, and `main.rs` serves it for `sdo dev`.
 // sdo-new: end
 
-mod routes;
-
+use askama::Template;
 use axum::Router;
-use axum::http::{HeaderName, HeaderValue, header};
+use axum::extract::{Query, State};
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
-use axum::response::Response;
+use axum::response::{Html, IntoResponse as _, Response};
 use axum::routing::get;
 use sando::Assets;
+use serde::Deserialize;
 
 sando::include_config!();
 
 pub fn router(assets: Assets) -> Router {
-    routes::router()
+    Router::new()
+        .route("/", get(home))
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(assets.service())
         .layer(map_response(secure))
         .with_state(assets)
+}
+
+/// What the page's form puts in its address.
+#[derive(Deserialize)]
+struct Asked {
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Template)]
+#[template(path = "home.html")]
+struct Home {
+    canonical: String,
+    stylesheet: String,
+    name: String,
+}
+
+async fn home(State(assets): State<Assets>, Query(asked): Query<Asked>) -> Response {
+    html(&Home {
+        canonical: format!("{ORIGIN}/"),
+        stylesheet: assets.href("style.css"),
+        name: asked.name.trim().to_owned(),
+    })
+}
+
+fn html(template: &impl Template) -> Response {
+    match template.render() {
+        Ok(page) => Html(page).into_response(),
+        Err(error) => {
+            eprintln!("rendering: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 /// What every response of the site carries.

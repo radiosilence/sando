@@ -11,11 +11,11 @@ msgstr ""
 msgid "Hello"
 msgstr "مرحبًا"
 
-#: templates/__root/layout.html:23
+#: templates/__root/layout.html:20
 msgid "Languages"
 msgstr "اللغات"
 
-#: templates/_404/page.html:2 templates/_404/page.html:4
+#: templates/404/page.html:2 templates/404/page.html:4
 msgid "Not found"
 msgstr "غير موجود"
 
@@ -23,7 +23,7 @@ msgstr "غير موجود"
 msgid "The pages are listed in %{file}."
 msgstr "الصفحات مدرجة في %{file}."
 
-#: templates/_404/page.html:5
+#: templates/404/page.html:5
 msgid "There is no page at this address."
 msgstr "لا توجد صفحة على هذا العنوان."
 
@@ -31,12 +31,12 @@ msgstr "لا توجد صفحة على هذا العنوان."
 msgid "This page is %{template}, styled by %{stylesheet}."
 msgstr "هذه الصفحة هي %{template}، وتنسيقها من %{stylesheet}."
 
-#: templates/__root/layout.html:19 templates/about/page.html:2 templates/about/page.html:4
+#: templates/__root/nav.html:3 templates/about/page.html:2 templates/about/page.html:4
 msgctxt "Nav"
 msgid "About"
 msgstr "نبذة"
 
-#: templates/__root/layout.html:18
+#: templates/__root/nav.html:2
 msgctxt "Nav"
 msgid "Home"
 msgstr "الرئيسية"

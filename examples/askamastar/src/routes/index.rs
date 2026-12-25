@@ -1,28 +1,16 @@
-//! `/`, the list. `index/_actions.rs` is what its forms do.
-
-mod _actions;
+//! `/`, the list. `index/-actions.rs` is what its forms do.
 
 // sdo-new: plain
 use askamastar::Address as _;
 // sdo-new: end
-use askamastar::{Changes, Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Changes, Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::__root::Layout;
+use super::_actions::{Add, Buy, LONGEST, Remove, Tick};
 use crate::App;
 use crate::items::Item;
-use _actions::{Add, Buy, LONGEST, Remove, Tick};
-
-pub fn router() -> Router<App> {
-    Router::new()
-        .page::<List>()
-        .handle(_actions::add)
-        .handle(_actions::tick)
-        .handle(_actions::remove)
-        .handle(_actions::buy)
-}
+use crate::routes::__root::Layout;
 
 /// The list, or only what is left of it.
 #[get("/")]

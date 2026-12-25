@@ -64,6 +64,7 @@ pub struct Config {
     #[serde(default)]
     pub site: Site,
     pub app: App,
+    pub routes: Option<Routes>,
     pub assets: Option<Assets>,
     pub i18n: Option<I18n>,
     #[serde(default)]
@@ -111,6 +112,21 @@ pub struct App {
 
 fn root_path() -> String {
     "/".to_owned()
+}
+
+/// An askamastar application's routes, each in a file that is named for its
+/// address. `sdo` writes the module that has them.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Routes {
+    /// The directory of the files, relative to `Sando.toml`. The module is
+    /// beside it, with its name: `src/routes.rs`.
+    #[serde(default = "src_routes")]
+    pub dir: String,
+}
+
+fn src_routes() -> String {
+    "src/routes".to_owned()
 }
 
 #[derive(Debug, Deserialize)]
@@ -548,10 +564,14 @@ fn check(config: &Config, root: &Path) -> Result<Launch, String> {
         ));
     }
 
-    if let Some(assets) = &config.assets
-        && !root.join(&assets.dir).is_dir()
-    {
-        return Err(format!("assets.dir: {:?} is not a directory", assets.dir));
+    let assets = config.assets.as_ref().map(|assets| &assets.dir);
+    let routes = config.routes.as_ref().map(|routes| &routes.dir);
+    for (key, dir) in [("assets.dir", assets), ("routes.dir", routes)] {
+        if let Some(dir) = dir
+            && !root.join(dir).is_dir()
+        {
+            return Err(format!("{key}: {dir:?} is not a directory"));
+        }
     }
 
     let mut names = BTreeSet::new();

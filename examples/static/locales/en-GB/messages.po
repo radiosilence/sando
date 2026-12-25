@@ -10,11 +10,11 @@ msgstr ""
 msgid "Hello"
 msgstr ""
 
-#: templates/__root/layout.html:23
+#: templates/__root/layout.html:20
 msgid "Languages"
 msgstr ""
 
-#: templates/_404/page.html:2 templates/_404/page.html:4
+#: templates/404/page.html:2 templates/404/page.html:4
 msgid "Not found"
 msgstr ""
 
@@ -22,7 +22,7 @@ msgstr ""
 msgid "The pages are listed in %{file}."
 msgstr ""
 
-#: templates/_404/page.html:5
+#: templates/404/page.html:5
 msgid "There is no page at this address."
 msgstr ""
 
@@ -30,12 +30,12 @@ msgstr ""
 msgid "This page is %{template}, styled by %{stylesheet}."
 msgstr ""
 
-#: templates/__root/layout.html:19 templates/about/page.html:2 templates/about/page.html:4
+#: templates/__root/nav.html:3 templates/about/page.html:2 templates/about/page.html:4
 msgctxt "Nav"
 msgid "About"
 msgstr ""
 
-#: templates/__root/layout.html:18
+#: templates/__root/nav.html:2
 msgctxt "Nav"
 msgid "Home"
 msgstr ""

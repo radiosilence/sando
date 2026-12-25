@@ -7,7 +7,7 @@
 pub mod items;
 mod routes;
 
-use askamastar::RouterExt as _;
+use askamastar::{DrawError, RouterExt as _};
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -34,6 +34,7 @@ pub fn router(app: App) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(map_response(explain))
         .layer(map_response(secure))
         .with_state(app)
 }
@@ -58,6 +59,14 @@ pub async fn secure(mut response: Response) -> Response {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+/// Says why a page could not be drawn, which whoever asked for it is not told.
+async fn explain(response: Response) -> Response {
+    if let Some(DrawError(error)) = response.extensions().get() {
+        eprintln!("drawing a page: {error}");
     }
     response
 }
