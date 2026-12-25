@@ -148,6 +148,7 @@ With a `[routes]` table in `Sando.toml`, `sdo` writes the router of an askamasta
 | `index.rs` | The page at `/` |
 | `books/$slug.rs` or `books.$slug.rs` | The page at `/books/{slug}` |
 | `books/$slug/-actions.rs` | More of that page, as what its forms do, at no address of its own |
+| `_signed-in.rs` | What is around the pages in `_signed-in/`, which is in no address |
 | `__root.rs` | What every page has around it, and what a page is loaded from |
 
 ```
@@ -159,6 +160,7 @@ POST  /items/{id}/tick    index/-actions.rs  tick
 
 The other names, and what a file has in it, are in [askamastar's reference](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files).
 
+- **A `pub fn layer` in a file is around its routes and those in its folder,** so the pages in `_signed-in/` are refused to a stranger by where they are. It takes the router and gives it back with a layer on it. One that needs the application's state takes `&Context` second, and so does `router()` then.
 - **`sdo dev` writes the router at every change.** A new file that is empty becomes a page at the address of its name, with a template, in the site's layout where that is as `sdo new` writes it. A page whose file is moved gets the address of its new name, and so does what is under its old one in the files beside it.
 - **`sdo build` and `sdo serve` write the router and no other file,** and `sdo check` writes nothing: it fails if the router is not what the files say. A site runs it in CI, since rustc passes over a file that nothing names.
 - **`sdo routes` does once what `sdo dev` does.** It takes directories of routes as well, for a repository that has some without a `Sando.toml`, and writes nothing with `--check`.

@@ -382,7 +382,16 @@ impl<'a> Directory<'a> {
         }
         let mut taken: BTreeMap<(Method, String), (&File, &Route)> = BTreeMap::new();
         let mut spelt: BTreeMap<String, (&File, &Route)> = BTreeMap::new();
+        let has_state = files
+            .iter()
+            .any(|file| file.name.kind == Kind::Root && file.found.context);
         for file in files {
+            if let (false, Some(line)) = (has_state, file.found.layer_state) {
+                let why = "`layer` takes the router's state, which `__root.rs` names: \
+                           `pub type Context = \u{2026};`"
+                    .to_owned();
+                wrong(file, Some(line), why);
+            }
             if let (Kind::Root, Some(line)) = (file.name.kind, file.found.hidden_not_found) {
                 let why = "`not_found` has to be `pub`, for the router to name it".to_owned();
                 wrong(file, Some(line), why);

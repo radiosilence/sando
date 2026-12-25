@@ -49,6 +49,8 @@ enum Entry<'a> {
     },
     Layer {
         module: String,
+        /// Whether it takes the router's state as well.
+        state: bool,
         entries: Vec<Entry<'a>>,
     },
 }
@@ -77,16 +79,23 @@ pub fn write(dir: &str, files: &[File]) -> String {
         ""
     };
     let layered = has(|file| file.found.layer);
+    // One that is around no routes is not named.
+    let mut entries = Vec::new();
+    root.entries("", &mut entries);
+    let of_root = has(|file| file.found.layer_state.is_some());
+    let takes = if of_root || entries.iter().any(Entry::takes_state) {
+        "state: &__root::Context"
+    } else {
+        ""
+    };
     let _ = write!(
         out,
-        "\n#[rustfmt::skip]\npub fn router() -> ::axum::Router{state} {{\n    "
+        "\n#[rustfmt::skip]\npub fn router({takes}) -> ::axum::Router{state} {{\n    "
     );
     if layered {
         out.push_str("__root::layer(");
     }
     out.push_str("::axum::Router::new()\n");
-    let mut entries = Vec::new();
-    root.entries("", &mut entries);
     let mut lines = Vec::new();
     list(&entries, 2, &mut lines);
     let width = lines
@@ -107,7 +116,11 @@ pub fn write(dir: &str, files: &[File]) -> String {
     if has(|file| file.found.not_found) {
         out.push_str("        .fallback(__root::not_found)\n");
     }
-    out.push_str(if layered { "    )\n}\n" } else { "}\n" });
+    out.push_str(match (layered, of_root) {
+        (true, true) => "    , state)\n}\n",
+        (true, false) => "    )\n}\n",
+        (false, _) => "}\n",
+    });
     out
 }
 
@@ -204,10 +217,25 @@ impl<'a> Node<'a> {
             .file
             .is_some_and(|file| file.found.layer && file.name.kind != Kind::Root);
         if layered && !entries.is_empty() {
-            let module = module.to_owned();
-            into.push(Entry::Layer { module, entries });
+            into.push(Entry::Layer {
+                module: module.to_owned(),
+                state: self
+                    .file
+                    .is_some_and(|file| file.found.layer_state.is_some()),
+                entries,
+            });
         } else {
             into.append(&mut entries);
+        }
+    }
+}
+
+impl Entry<'_> {
+    /// Whether it is a layer that takes the router's state, or has one in it.
+    fn takes_state(&self) -> bool {
+        match self {
+            Self::Route { .. } => false,
+            Self::Layer { state, entries, .. } => *state || entries.iter().any(Self::takes_state),
         }
     }
 }
@@ -231,11 +259,17 @@ fn list<'a>(entries: &[Entry<'a>], depth: usize, lines: &mut Vec<Line<'a>>) {
         lines.push((format!("{indent}{call}"), Some((method, address))));
     }
     for entry in entries {
-        if let Entry::Layer { module, entries } = entry {
+        if let Entry::Layer {
+            module,
+            state,
+            entries,
+        } = entry
+        {
             let open = format!("{indent}.merge({module}layer(::axum::Router::new()");
             lines.push((open, None));
             list(entries, depth + 1, lines);
-            lines.push((format!("{indent}))"), None));
+            let state = if *state { ", state" } else { "" };
+            lines.push((format!("{indent}{state}))"), None));
         }
     }
 }

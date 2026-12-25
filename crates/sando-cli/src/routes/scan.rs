@@ -18,6 +18,8 @@ pub struct Found {
     pub routes: Vec<Route>,
     /// Whether it has a `layer`, for what is in it and in its folder.
     pub layer: bool,
+    /// The line of a `layer` that takes the router's state as well.
+    pub layer_state: Option<usize>,
     /// Whether it says what the router's state is, as `__root.rs` does.
     pub context: bool,
     /// Whether it has a `not_found`, for an address that nothing is at.
@@ -98,6 +100,9 @@ pub fn read(text: &str) -> Result<(Found, Vec<Wrong>), Wrong> {
             }
             Item::Fn(item) if item.sig.ident == "layer" => {
                 found.layer |= is_open(&item.vis);
+                if item.sig.inputs.len() > 1 {
+                    found.layer_state = Some(line(item.sig.ident.span()));
+                }
                 // It may be what keeps strangers out, so it is not passed over.
                 if !is_open(&item.vis) {
                     wrong.push(Wrong {
@@ -351,6 +356,8 @@ pub async fn not_found() {}
             let (found, wrong) = read(text).expect("it parses");
             assert!(found.layer && wrong.is_empty(), "{text}: {wrong:?}");
         }
+        let (found, _) = read("\npub fn layer(r: R, app: &App) -> R { r }").expect("it parses");
+        assert!(found.layer && found.layer_state == Some(2));
         let (found, wrong) = read("\nfn layer(r: R) -> R { r }").expect("it parses");
         assert!(!found.layer);
         assert_eq!(wrong[0].line, 2);
