@@ -239,6 +239,33 @@ pub fn router() -> ::axum::Router<__root::Context> {
     assert_eq!(again.written, [], "it is written only when it differs");
 }
 
+#[test]
+fn a_layer_is_given_the_state_that_it_takes() {
+    let site = everything();
+    let guard = "\npub fn layer(r: R, app: &App) -> R { r }";
+    site.write("_signed_in.rs", guard);
+    site.run(Edit::Files).expect("nothing is wrong");
+    let module = site.module();
+    for has in [
+        "pub fn router(state: &__root::Context) -> ::axum::Router<__root::Context> {",
+        "// POST /library/apply\n            ))\n        , state))\n",
+    ] {
+        assert!(module.contains(has), "it is:\n{module}");
+    }
+
+    site.write("_signed_in.rs", "");
+    site.write("__root.rs", &format!("pub type Context = App;{guard}"));
+    site.run(Edit::Files).expect("nothing is wrong");
+    let module = site.module();
+    assert!(module.ends_with("    , state)\n}\n"), "it is:\n{module}");
+    assert!(module.contains("router(state: &"), "it is:\n{module}");
+
+    site.write("__root.rs", guard);
+    let wrong = site.wrong();
+    let says = "__root.rs:2: `layer` takes the router's state, which `__root.rs` names";
+    assert!(wrong.contains(says), "{wrong}");
+}
+
 /// It goes from the module to the files that the module names, and leaves the
 /// module as it is.
 #[test]
