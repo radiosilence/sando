@@ -1,0 +1,6 @@
+{% extends "__root/layout.html" %}
+{% block title %}New in{% endblock %}
+{% block main %}
+  <h1>New in</h1>
+  <ul class="books">{% for book in books %}{{ book }}{% endfor %}</ul>
+{% endblock %}

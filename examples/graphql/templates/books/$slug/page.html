@@ -1,0 +1,8 @@
+{% extends "__root/layout.html" %}
+{% block title %}{{ book.title }}{% endblock %}
+{% block main %}
+  <h1>{{ book.title }}</h1>
+  <p><a{{ Author::at(&book.author.slug).link() }}>{{ book.author.name }}</a>, {{ book.year }}</p>
+  <p>{{ book.about }}</p>
+  <p>{{ book.price }}</p>
+{% endblock %}

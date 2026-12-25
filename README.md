@@ -87,7 +87,7 @@ The app is any program that serves HTTP. `sdo` tells it where to listen and wher
 | `SANDO_ADDR` | The address to bind, such as `127.0.0.1:3000`. A socket passed by the [listenfd](https://github.com/mitsuhiko/listenfd) protocol (`LISTEN_FDS`) takes its place. |
 | `SANDO_ASSETS` | The directory of published assets and their manifest (below). |
 
-An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, and the three sites that `sdo new` starts from.
+An app in another language uses them as [Other languages](#other-languages) describes, and `examples/` has the same site in Rust, Go, Python and TypeScript, in Rust again with Datastar and gettext, the three sites that `sdo new` starts from, and a website whose content comes from a GraphQL API.
 
 When something already listens on the address, which would answer for the app, `sdo` offers the next free port on a terminal; anywhere else it stops, and the error names that port. It runs the app in a process group of its own with stdin from `/dev/null`, waits for `[app].ready` to answer 200 (asking on loopback when the address is `0.0.0.0` or `::`), and passes SIGINT, SIGTERM, SIGHUP and SIGQUIT on to the group. When the app exits, whatever it left in the group gets SIGTERM; when it fails readiness, the group gets SIGTERM and, ten seconds later, SIGKILL. A SIGKILL to `sdo` itself cannot be passed on, and leaves the app running.
 
@@ -341,7 +341,7 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 ## Other languages
 
-`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, and the three that `sdo new` starts from. CI builds every one with `sdo build`:
+`sdo` asks nothing of an app beyond [the contract](#the-contract), so the app can be written in any language. `examples/` has one site five ways, the three that `sdo new` starts from, and a website over a GraphQL API. CI builds every one with `sdo build`:
 
 | Example | Stack | Under `sdo dev` |
 |---|---|---|
@@ -350,6 +350,7 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 | `static` | Rust: axum, askama, askama-gettext and Tailwind, a site to prerender | as `datastar`, and Tailwind rebuilds the stylesheet as a template uses a new class |
 | `askamastar` | Rust: axum and askamastar, a list whose open pages keep themselves up to date | as `axum`, and each open page's stream goes on from the rebuilt app |
 | `minimal` | Rust: axum and askama, one page in one language | as `axum` |
+| `graphql` | Rust: axum, askamastar and cynic, a website whose content comes from a GraphQL API | as `axum`, with a pretend API running beside it |
 | `go` | Go's standard library: `net/http` and `html/template` | `go build` and a restart; a literal template edit shows first |
 | `flask` | Python: Flask, Jinja and gunicorn, installed by uv | a restart; a literal template edit shows first |
 | `hono` | TypeScript: Hono on Node, which runs the TypeScript as it is | a restart; the page is written in code, so nothing shows before it |
@@ -412,6 +413,7 @@ examples/axum/      a site on sandō, which the end-to-end tests build, serve an
 examples/datastar/  the site with Datastar patches and gettext catalogues
 examples/askamastar/ an application on askamastar, examples/minimal/ one page on axum, and
                     examples/static/ a site to prerender: the templates of sdo new
+examples/graphql/   a website over a GraphQL API, and in api/ the API it asks
 examples/go/        the same site in Go, examples/flask/ in Python, examples/hono/ in
                     TypeScript; mise run examples builds each with sdo build
 scripts/            changelog, versions, release and the examples' check
@@ -420,7 +422,7 @@ changelog.d/        changelog fragments (CHANGELOG.md is generated)
 
 ## Development
 
-mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `static`, `askamastar`, `minimal`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `axum` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run new` makes a site for each template and deployment, and builds and checks it with its own tasks. `mise run browser` runs one on askamastar under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
+mise lists the tasks. `mise run check` runs what CI runs short of the audit and release builds; `mise run fast` runs the checks that take seconds; `mise run dev` runs the Rust example under `sdo dev`, and `mise run dev datastar`, `static`, `askamastar`, `minimal`, `graphql`, `go`, `flask` or `hono` another. `mise run examples` builds the examples but `axum` with `sdo build` and checks what the crawl wrote, installing each one's tools from its own `mise.toml`. `mise run new` makes a site for each template and deployment, and builds and checks it with its own tasks. `mise run browser` runs one on askamastar under `sdo dev`, opens it in Chrome and edits it, since only a browser shows whether the two leave each other's changes to the page alone.
 
 ## Releasing
 

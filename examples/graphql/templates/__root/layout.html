@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %} · The Bookshop</title>
+    {% if let Some(canonical) = layout.canonical %}
+      <link rel="canonical" href="{{ canonical }}">
+    {% endif %}
+    <link rel="icon" type="image/svg+xml" href="{{ layout.icon }}">
+    <link rel="stylesheet" href="{{ layout.stylesheet }}">
+    {{ askamastar::head() }}
+  </head>
+  <body{{ askamastar::body() }}>
+    {{ layout.nav }}
+    <main>{% block main %}{% endblock %}</main>
+  </body>
+</html>

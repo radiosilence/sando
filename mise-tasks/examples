@@ -4,8 +4,9 @@
 # Builds each example but axum, which the end-to-end tests build, with this
 # checkout's sdo, and checks what the crawl wrote into its dist/: the page,
 # linking the stylesheet and the image by their hashed names; robots.txt under
-# its own name; and nothing of sdo dev's client. askamastar and minimal are
-# built as binaries, which mise-tasks/new runs.
+# its own name; and nothing of sdo dev's client. askamastar, graphql and
+# minimal are built as binaries: mise-tasks/new runs the first and the last, and
+# graphql's own tests run it with the API it needs.
 #
 # Each example's tools come from its own mise.toml, which mise installs first.
 # The repository's mise.toml is not read, so nothing else is installed; the
@@ -16,7 +17,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ $# -gt 0 ] || set -- datastar static askamastar minimal go flask hono
+[ $# -gt 0 ] || set -- datastar static askamastar minimal graphql go flask hono
 cargo build --quiet --locked -p sando-cli
 sdo=$PWD/target/debug/sdo
 export MISE_CEILING_PATHS=$PWD/examples
