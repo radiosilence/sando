@@ -1,7 +1,7 @@
 //! Written by `sdo` from the files in `routes/`. What is changed here is lost.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 
-use askamastar::RouterExt as _;
+use ::askamastar::RouterExt as _;
 
 #[path = "routes"] pub mod __root { #[path = "__root.rs"] mod __file; pub use __file::*; }
 #[path = "routes"] pub mod index {
@@ -9,8 +9,8 @@ use askamastar::RouterExt as _;
     #[path = "index/-actions.rs"] pub mod _actions;
 }
 
-pub fn router() -> axum::Router<__root::Context> {
-    axum::Router::new()
+pub fn router() -> ::axum::Router<__root::Context> {
+    ::axum::Router::new()
         .page::<index::List>()            // GET  /
         .handle(index::_actions::buy)     // POST /bought
         .handle(index::_actions::add)     // POST /items

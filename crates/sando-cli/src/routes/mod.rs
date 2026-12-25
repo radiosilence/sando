@@ -43,7 +43,7 @@ struct File {
 }
 
 /// What the files came to.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Done {
     /// By address.
     pub routes: Vec<Listed>,
@@ -70,6 +70,8 @@ pub struct Problems {
     /// Whether they are only of files that do not parse and that the module
     /// names already, so that rustc says the same, and better.
     pub are_rustc_s: bool,
+    /// Each file that was written before they were found, with its text.
+    pub written: Vec<(PathBuf, String)>,
 }
 
 #[derive(Debug)]
@@ -102,17 +104,24 @@ struct Directory<'a> {
 /// Brings the module beside `dir` in line with the files in it, or says what is
 /// wrong with them.
 pub fn run(dir: &Path, edit: Edit) -> Result<Done, Problems> {
+    let mut done = Done::default();
+    match bring(dir, edit, &mut done) {
+        Ok(()) => Ok(done),
+        Err(problems) => Err(Problems {
+            written: done.written,
+            ..problems
+        }),
+    }
+}
+
+fn bring(dir: &Path, edit: Edit, done: &mut Done) -> Result<(), Problems> {
     let dir = Directory::new(dir)?;
     let current = dir.module()?;
     let named = tree::named(&current);
-    let mut done = Done {
-        routes: Vec::new(),
-        written: Vec::new(),
-        warnings: Vec::new(),
-    };
-    let mut files = dir.read(&named, edit, &mut done)?;
+    let mut files = dir.read(&named, edit, done)?;
     if edit == Edit::Files {
-        dir.readdress(&mut files, &mut done)?;
+        dir.readdress(&mut files, done)?;
+        dir.follow(&mut files, &named, done)?;
     }
     let problems = dir.check(&files, &mut done.warnings);
     if !problems.is_empty() {
@@ -128,9 +137,9 @@ pub fn run(dir: &Path, edit: Edit) -> Result<Done, Problems> {
             );
             return Err(dir.problem(&dir.module, None, why).into());
         }
-        dir.write(&dir.module, module, &mut done)?;
+        dir.write(&dir.module, module, done)?;
     }
-    Ok(done)
+    Ok(())
 }
 
 impl<'a> Directory<'a> {
@@ -211,11 +220,17 @@ impl<'a> Directory<'a> {
             return Err(Problems {
                 are_rustc_s: unread == problems.len(),
                 all: problems,
+                written: Vec::new(),
             });
         }
         for name in empty {
             let around = files.iter().find(|file| file.name.kind == Kind::Root);
-            let start = starter::write(self.path, &name, around.map(|file| &*file.text));
+            let is_drawn = |template: &str| {
+                let named = format!("\"{template}\"");
+                files.iter().any(|file| file.text.contains(&named))
+            };
+            let around = around.map(|file| &*file.text);
+            let start = starter::write(self.path, &name, around, is_drawn);
             if let Some((template, text)) = start.template {
                 self.write(&template, text, done)?;
             }
@@ -240,8 +255,11 @@ impl<'a> Directory<'a> {
     fn readdress(&self, files: &mut [File], done: &mut Done) -> Result<(), Problems> {
         let mut moved: Vec<(Vec<String>, String, String, String)> = Vec::new();
         for file in files.iter().filter(|file| file.name.kind == Kind::Route) {
-            for route in &file.found.routes {
-                if route.answer == Answer::Page && route.address != file.name.address {
+            let is_page = |route: &&Route| route.answer == Answer::Page;
+            let mut pages = file.found.routes.iter().filter(is_page);
+            // Of two pages, neither is known to be the one that was moved.
+            if let (Some(route), None) = (pages.next(), pages.next()) {
+                if route.address != file.name.address {
                     let mut folder: Vec<_> = file.name.names().map(str::to_owned).collect();
                     folder.pop_if(|last| last == "index");
                     moved.push((
@@ -263,26 +281,78 @@ impl<'a> Directory<'a> {
                 if !is_page_s {
                     continue;
                 }
-                let mut text = file.text.clone();
-                for route in file.found.routes.iter().rev() {
-                    let Some(rest) = under(&route.address, &from) else {
-                        continue;
-                    };
-                    let address = format!("{}{rest}", to.trim_end_matches('/'));
-                    let address = if address.is_empty() { "/" } else { &address };
-                    text.replace_range(route.at.clone(), &format!("{address:?}"));
-                }
-                if text == file.text {
-                    continue;
-                }
-                let path = self.path.join(&file.name.path);
-                let (found, _) = scan::read(&text)
-                    .map_err(|wrong| self.problem(&path, Some(wrong.line), wrong.why))?;
-                self.write_over(&path, &file.text, text.clone(), done)?;
-                file.text = text;
-                file.found = found;
+                self.move_routes(file, &from, &to, done)?;
             }
         }
+        Ok(())
+    }
+
+    /// Gives what is in a file that came with its folder after its page had
+    /// moved the address of that page. The old one is that of the file which the
+    /// module, `named`, still has and which is gone.
+    fn follow(
+        &self,
+        files: &mut [File],
+        named: &BTreeSet<String>,
+        done: &mut Done,
+    ) -> Result<(), Problems> {
+        let there: BTreeSet<_> = files.iter().map(|file| file.name.path.clone()).collect();
+        let gone: Vec<_> = named.difference(&there).collect();
+        for file in files {
+            if file.name.kind != Kind::Beside || named.contains(&file.name.path) {
+                continue;
+            }
+            let to = file.name.address.clone();
+            let strays: Vec<_> = file
+                .found
+                .routes
+                .iter()
+                .filter(|route| under(&route.address, &to).is_none())
+                .collect();
+            let last = |path: &str| path.rsplit('/').next().map(str::to_owned);
+            let from: BTreeSet<_> = gone
+                .iter()
+                .filter(|path| last(path) == last(&file.name.path))
+                .filter_map(|path| Name::parse(path).ok())
+                .map(|name| name.address)
+                .filter(|from| strays.iter().all(|r| under(&r.address, from).is_some()))
+                .collect();
+            if let (false, 1, Some(from)) = (strays.is_empty(), from.len(), from.first()) {
+                self.move_routes(file, from, &to, done)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts what is under `from` in a file under `to`. A handler that is there
+    /// already stays as it is.
+    fn move_routes(
+        &self,
+        file: &mut File,
+        from: &str,
+        to: &str,
+        done: &mut Done,
+    ) -> Result<(), Problems> {
+        let mut text = file.text.clone();
+        for route in file.found.routes.iter().rev() {
+            let is_there =
+                route.answer != Answer::Page && to != "/" && under(&route.address, to).is_some();
+            let Some(rest) = under(&route.address, from).filter(|_| !is_there) else {
+                continue;
+            };
+            let address = format!("{}{rest}", to.trim_end_matches('/'));
+            let address = if address.is_empty() { "/" } else { &address };
+            text.replace_range(route.at.clone(), &format!("{address:?}"));
+        }
+        if text == file.text {
+            return Ok(());
+        }
+        let path = self.path.join(&file.name.path);
+        let (found, _) =
+            scan::read(&text).map_err(|wrong| self.problem(&path, Some(wrong.line), wrong.why))?;
+        self.write_over(&path, &file.text, text.clone(), done)?;
+        file.text = text;
+        file.found = found;
         Ok(())
     }
 
@@ -311,7 +381,12 @@ impl<'a> Directory<'a> {
             wrong(file, None, why);
         }
         let mut taken: BTreeMap<(Method, String), (&File, &Route)> = BTreeMap::new();
+        let mut spelt: BTreeMap<String, (&File, &Route)> = BTreeMap::new();
         for file in files {
+            if let (Kind::Root, Some(line)) = (file.name.kind, file.found.hidden_not_found) {
+                let why = "`not_found` has to be `pub`, for the router to name it".to_owned();
+                wrong(file, Some(line), why);
+            }
             let mut pages = 0;
             for route in &file.found.routes {
                 let line = Some(route.line);
@@ -328,6 +403,15 @@ impl<'a> Directory<'a> {
                     wrong(file, line, why);
                 }
                 let shape = shape(&route.address);
+                let (first, other) = *spelt.entry(shape.clone()).or_insert((file, route));
+                if other.address != route.address && other.method != route.method {
+                    let why = format!(
+                        "`{}` is `{}` in `{}`, and axum takes one name for a parameter, whatever \
+                         the method",
+                        route.address, other.address, first.name.path
+                    );
+                    wrong(file, line, why);
+                }
                 if let Some((other, _)) = taken.insert((route.method, shape), (file, route)) {
                     let why = format!(
                         "`{} {}` is in `{}` too",
@@ -419,6 +503,7 @@ impl From<Vec<Problem>> for Problems {
         Self {
             all,
             are_rustc_s: false,
+            written: Vec::new(),
         }
     }
 }

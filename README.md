@@ -162,7 +162,7 @@ The other names, and what a file has in it, are in [askamastar's reference](http
 - **`sdo dev` writes the router at every change.** A new file that is empty becomes a page at the address of its name, with a template, in the site's layout where that is as `sdo new` writes it. A page whose file is moved gets the address of its new name, and so does what is under its old one in the files beside it.
 - **`sdo build` and `sdo serve` write the router and no other file,** and `sdo check` writes nothing: it fails if the router is not what the files say. A site runs it in CI, since rustc passes over a file that nothing names.
 - **`sdo routes` does once what `sdo dev` does.** It takes directories of routes as well, for a repository that has some without a `Sando.toml`, and writes nothing with `--check`.
-- **What does not make a router is an error with its file and line:** two files for one address, a route that is not under the address of its file, one that nothing answers.
+- **What does not make a router is an error with its file and line:** two files for one address, a route that is not under the address of its file, one that nothing answers, a `layer` that is not `pub`.
 - **The router is committed,** so cargo and an editor need no `sdo`. A merge conflict in it is settled by `sdo routes`.
 
 ## Assets

@@ -481,6 +481,23 @@ fn read_tree(dir: &Path, out: &mut Snapshot) {
     }
 }
 
+/// Whether `path` is one of the files `written`, with that text, or a directory
+/// of nothing else. It stops at the first that is not, since the directory may be
+/// a whole repository.
+fn is_as_written(path: &Path, written: &HashMap<PathBuf, String>) -> bool {
+    if !written.keys().any(|file| file.starts_with(path)) {
+        return false;
+    }
+    if let Some(text) = written.get(path) {
+        return std::fs::read_to_string(path).is_ok_and(|now| now == *text);
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    let mut entries = entries.flatten().peekable();
+    entries.peek().is_some() && entries.all(|entry| is_as_written(&entry.path(), written))
+}
+
 /// What a job spawned by the session reports.
 enum Done {
     Built {
@@ -663,6 +680,8 @@ impl Session {
             return;
         }
         if std::mem::take(&mut self.rerouted) && !self.reroute() {
+            // They are wrong until they are written, whatever changes next.
+            self.rerouted = true;
             self.restart = restart;
             return;
         }
@@ -692,13 +711,18 @@ impl Session {
         let Some(dir) = &self.layout.routes else {
             return true;
         };
-        match routes::run(dir, Edit::Files) {
+        let mut done = routes::run(dir, Edit::Files);
+        let written = match &mut done {
+            Ok(done) => std::mem::take(&mut done.written),
+            Err(problems) => std::mem::take(&mut problems.written),
+        };
+        for (path, text) in written {
+            status::say("Wrote", routes::shown(&path));
+            self.written.insert(path, text);
+        }
+        match done {
             Ok(done) => {
                 done.warnings.iter().for_each(status::warn);
-                for (path, text) in done.written {
-                    status::say("Wrote", routes::shown(&path));
-                    self.written.insert(path, text);
-                }
                 true
             }
             Err(problems) if problems.are_rustc_s => true,
@@ -717,14 +741,7 @@ impl Session {
     /// Whether what is at `path` is all as `sdo` wrote it, so that the build it
     /// was written for has it.
     fn is_own(&mut self, path: &Path) -> bool {
-        let mut now = Snapshot::new();
-        if path.is_dir() {
-            read_tree(path, &mut now);
-        } else if let Ok(text) = std::fs::read_to_string(path) {
-            now.insert(path.to_owned(), text);
-        }
-        let own = |(path, text)| self.written.get(path) == Some(text);
-        if !now.is_empty() && now.iter().all(own) {
+        if is_as_written(path, &self.written) {
             return true;
         }
         self.written.retain(|file, _| !file.starts_with(path));
@@ -1213,6 +1230,25 @@ pub fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_sdo_wrote_is_told_from_anything_else() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let (new, page) = (dir.path().join("new"), dir.path().join("new/page.html"));
+        std::fs::create_dir(&new).expect("a folder");
+        std::fs::write(&page, "as written").expect("a file");
+        let written = HashMap::from([(page.clone(), "as written".to_owned())]);
+        assert!(is_as_written(&page, &written));
+        assert!(is_as_written(&new, &written));
+        assert!(!is_as_written(&page, &HashMap::new()));
+
+        let other = dir.path().join("other.rs");
+        std::fs::write(&other, "").expect("a file");
+        assert!(!is_as_written(&other, &written));
+        assert!(!is_as_written(dir.path(), &written));
+        std::fs::write(&page, "as edited").expect("a file");
+        assert!(!is_as_written(&page, &written));
+    }
 
     #[test]
     fn escape_sequences_are_removed_for_the_page() {

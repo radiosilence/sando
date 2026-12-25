@@ -969,6 +969,7 @@ mod tests {
             let config: DocumentMut = String::from_utf8_lossy(&files["Sando.toml"])
                 .parse()
                 .expect("it parses");
+            assert_eq!(config.contains_key("routes"), askamastar || is_static);
             let steps = config.get("steps").and_then(Item::as_array_of_tables);
             let steps: Vec<_> = steps
                 .into_iter()

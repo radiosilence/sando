@@ -9,7 +9,9 @@
 use std::ops::Range;
 
 use proc_macro2::{Span, TokenStream};
-use syn::{Attribute, FnArg, Item, ItemFn, ItemStruct, LitStr, Type, UseTree, Visibility};
+use syn::{
+    Attribute, FnArg, Ident, Item, ItemFn, ItemMod, ItemStruct, LitStr, Type, UseTree, Visibility,
+};
 
 #[derive(Debug, Default)]
 pub struct Found {
@@ -20,6 +22,8 @@ pub struct Found {
     pub context: bool,
     /// Whether it has a `not_found`, for an address that nothing is at.
     pub not_found: bool,
+    /// The line of a `not_found` that no other module can name.
+    pub hidden_not_found: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,16 +96,63 @@ pub fn read(text: &str) -> Result<(Found, Vec<Wrong>), Wrong> {
                     Err(why) => wrong.push(Wrong { line, why }),
                 }
             }
-            Item::Fn(item) if is_open(&item.vis) => {
-                found.layer |= item.sig.ident == "layer";
-                found.not_found |= item.sig.ident == "not_found";
+            Item::Fn(item) if item.sig.ident == "layer" => {
+                found.layer |= is_open(&item.vis);
+                // It may be what keeps strangers out, so it is not passed over.
+                if !is_open(&item.vis) {
+                    wrong.push(Wrong {
+                        line: line(item.sig.ident.span()),
+                        why: "`layer` has to be `pub`, for the router to have it around these \
+                              routes; one that is not for that has another name"
+                            .to_owned(),
+                    });
+                }
+            }
+            Item::Fn(item) if item.sig.ident == "not_found" => {
+                found.not_found |= is_open(&item.vis);
+                if !is_open(&item.vis) {
+                    found.hidden_not_found = Some(line(item.sig.ident.span()));
+                }
             }
             Item::Type(item) => found.context |= is_open(&item.vis) && item.ident == "Context",
-            Item::Use(item) => found.context |= is_open(&item.vis) && names_context(&item.tree),
+            Item::Use(item) if is_open(&item.vis) => {
+                found.context |= names(&item.tree, "Context");
+                found.layer |= names(&item.tree, "layer");
+                found.not_found |= names(&item.tree, "not_found");
+            }
+            Item::Mod(item) => inside(item, &mut wrong),
             _ => {}
         }
     }
     Ok((found, wrong))
+}
+
+/// Says of each route in a module within the file that the router has none of
+/// them.
+fn inside(module: &ItemMod, wrong: &mut Vec<Wrong>) {
+    let tests = |attr: &Attribute| {
+        attr.path().is_ident("cfg") && attr.parse_args::<Ident>().is_ok_and(|cfg| cfg == "test")
+    };
+    if module.attrs.iter().any(tests) {
+        return;
+    }
+    for item in module.content.iter().flat_map(|(_, items)| items) {
+        match item {
+            Item::Mod(module) => inside(module, wrong),
+            Item::Struct(item) => {
+                if let Some((_, address)) = route(item) {
+                    let why = format!(
+                        "`{}` is in `mod {}`, and the router has only what is in the file itself: \
+                         move it out, or into a file of its own",
+                        item.ident, module.ident
+                    );
+                    let line = line(address.span());
+                    wrong.push(Wrong { line, why });
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The method and the address of `item`, if it is a route.
@@ -201,12 +252,13 @@ fn is_open(vis: &Visibility) -> bool {
     !matches!(vis, Visibility::Inherited)
 }
 
-fn names_context(tree: &UseTree) -> bool {
+/// Whether a `use` brings something in as `name`.
+fn names(tree: &UseTree, name: &str) -> bool {
     match tree {
-        UseTree::Path(path) => names_context(&path.tree),
-        UseTree::Name(name) => name.ident == "Context",
-        UseTree::Rename(rename) => rename.rename == "Context",
-        UseTree::Group(group) => group.items.iter().any(names_context),
+        UseTree::Path(path) => names(&path.tree, name),
+        UseTree::Name(own) => own.ident == name,
+        UseTree::Rename(rename) => rename.rename == name,
+        UseTree::Group(group) => group.items.iter().any(|tree| names(tree, name)),
         UseTree::Glob(_) => false,
     }
 }
@@ -287,6 +339,31 @@ pub async fn not_found() {}
         }
         let (found, _) = read("use crate::Context;").expect("it parses");
         assert!(!found.context, "one that no other module can name");
+    }
+
+    #[test]
+    fn a_layer_is_never_passed_over() {
+        for text in [
+            "pub use crate::auth::layer;",
+            "pub use crate::auth::{guard as layer, other};",
+            "pub(crate) fn layer(r: R) -> R { r }",
+        ] {
+            let (found, wrong) = read(text).expect("it parses");
+            assert!(found.layer && wrong.is_empty(), "{text}: {wrong:?}");
+        }
+        let (found, wrong) = read("\nfn layer(r: R) -> R { r }").expect("it parses");
+        assert!(!found.layer);
+        assert_eq!(wrong[0].line, 2);
+        assert!(wrong[0].why.contains("`layer` has to be `pub`"));
+    }
+
+    #[test]
+    fn a_route_in_a_module_of_the_file_says_so() {
+        let more = "pub mod more { pub mod yet { #[get(\"/a\")] pub struct A; } }";
+        let (_, wrong) = read(more).expect("it parses");
+        assert!(wrong[0].why.contains("`A` is in `mod yet`"), "{wrong:?}");
+        let tests = format!("#[cfg(test)] {more}");
+        assert_eq!(read(&tests).expect("it parses").1, []);
     }
 
     #[test]
