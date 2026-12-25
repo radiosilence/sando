@@ -258,17 +258,17 @@ impl<'a> Directory<'a> {
             let is_page = |route: &&Route| route.answer == Answer::Page;
             let mut pages = file.found.routes.iter().filter(is_page);
             // Of two pages, neither is known to be the one that was moved.
-            if let (Some(route), None) = (pages.next(), pages.next()) {
-                if route.address != file.name.address {
-                    let mut folder: Vec<_> = file.name.names().map(str::to_owned).collect();
-                    folder.pop_if(|last| last == "index");
-                    moved.push((
-                        folder,
-                        file.name.path.clone(),
-                        route.address.clone(),
-                        file.name.address.clone(),
-                    ));
-                }
+            if let (Some(route), None) = (pages.next(), pages.next())
+                && route.address != file.name.address
+            {
+                let mut folder: Vec<_> = file.name.names().map(str::to_owned).collect();
+                folder.pop_if(|last| last == "index");
+                moved.push((
+                    folder,
+                    file.name.path.clone(),
+                    route.address.clone(),
+                    file.name.address.clone(),
+                ));
             }
         }
         for (folder, page, from, to) in moved {
