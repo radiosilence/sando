@@ -1,0 +1,1 @@
+- **`not_found` answers for a page whose path cannot be read, too.** The router gives it to `nowhere`, which takes askamastar 0.8.
