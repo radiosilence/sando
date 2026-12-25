@@ -7,11 +7,11 @@
 
 #[cfg_attr(target_family = "wasm", path = "items/durable.rs")]
 pub mod items;
-mod list;
+mod routes;
 #[cfg(target_family = "wasm")]
 mod worker;
 
-use askamastar::RouterExt as _;
+use askamastar::{DrawError, RouterExt as _};
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -33,16 +33,12 @@ pub struct App {
 const BODY_LIMIT: usize = 64 * 1024;
 
 pub fn router(app: App) -> Router {
-    Router::new()
-        .page::<list::List>()
-        .handle(list::add)
-        .handle(list::tick)
-        .handle(list::remove)
-        .handle(list::buy)
+    routes::router()
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
+        .layer(map_response(explain))
         .layer(map_response(secure))
         .with_state(app)
 }
@@ -68,6 +64,17 @@ pub async fn secure(mut response: Response) -> Response {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+/// Says why a page could not be drawn, which whoever asked for it is not told.
+async fn explain(response: Response) -> Response {
+    if let Some(DrawError(error)) = response.extensions().get() {
+        #[cfg(target_family = "wasm")]
+        ::worker::console_error!("drawing a page: {error}");
+        #[cfg(not(target_family = "wasm"))]
+        eprintln!("drawing a page: {error}");
     }
     response
 }

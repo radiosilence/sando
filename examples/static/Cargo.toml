@@ -1,6 +1,6 @@
 [package]
 name = "static-example"
-description = "A site prerendered from askama templates, in several languages, with Tailwind"
+description = "A site of askamastar's pages, written out as files in several languages, with Tailwind"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-askama.workspace = true
 askama_gettext = "0.1"
+askamastar.workspace = true
 axum.workspace = true
 # ICU4X shares its plural data through an Rc unless `sync` is on, which
 # leaves askama_gettext's Catalogs neither Send nor Sync.

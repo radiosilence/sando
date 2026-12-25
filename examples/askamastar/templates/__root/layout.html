@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %}</title>
+    <link rel="canonical" href="{{ layout.canonical }}">
+    <link rel="stylesheet" href="{{ layout.stylesheet }}">
+    {{ askamastar::head() }}
+  </head>
+  <body{{ askamastar::body() }}>
+    {% block main %}{% endblock %}
+  </body>
+</html>

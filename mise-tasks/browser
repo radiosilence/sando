@@ -118,7 +118,7 @@ async function check() {
     stdio: "inherit",
   });
   makeSite();
-  edit("templates/list.html", "</body>", '<div{{ askamastar::keep("kept") }}>drawn</div></body>');
+  edit("templates/__root/layout.html", "</body>", '<div{{ askamastar::keep("kept") }}>drawn</div></body>');
 
   const [port, debugging] = [await freePort(), await freePort()];
   const base = `http://127.0.0.1:${port}`;
@@ -170,7 +170,7 @@ async function check() {
   await shows("a tick made elsewhere", says("1 of"));
   await untouched("a live update");
 
-  edit("templates/list.html", "<h1>Shopping list", "<h1>The list");
+  edit("templates/index/page.html", "<h1>Shopping list", "<h1>The list");
   await shows("the edited heading", `document.querySelector("h1").textContent === "The list"`);
   // The list is in memory, so the rebuilt app begins it again.
   await shows("the rebuilt app", says("0 of"), 180_000);
@@ -180,14 +180,14 @@ async function check() {
   await shows("a tick in the rebuilt app", says("1 of"));
   await untouched("a live update from the rebuilt app");
 
-  edit("src/list.rs", "app.items.remove(id)", "app.items.remove(id");
+  edit("src/routes/index/-actions.rs", "app.items.remove(id)", "app.items.remove(id");
   await shows("the build's error", failure, 180_000);
   await follow(1);
   await shows("the page a link leads to", `location.search === "?left=true" && ${says("1 of")}`);
   if (!(await run(failure))) throw new Error("following a link removed the build's error");
   await untouched("following a link while the build fails");
 
-  edit("src/list.rs", "app.items.remove(id", "app.items.remove(id)");
+  edit("src/routes/index/-actions.rs", "app.items.remove(id", "app.items.remove(id)");
   await shows("the error gone", `!${failure} && ${says("0 of")}`, 180_000);
   await untouched("the build's repair");
 }

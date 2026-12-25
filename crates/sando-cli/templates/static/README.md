@@ -1,6 +1,6 @@
 # static-example
 
-A static site, drawn from [askama](https://askama.rs) templates and written out by [sandō](https://github.com/radiosilence/sando).
+A static site: pages of [askamastar](https://askamastar.radiosilence.dev), written out as files by [sandō](https://github.com/radiosilence/sando). It sends the browser no script.
 
 ```sh
 mise install     # Rust, sdo, Tailwind and the template formatter
@@ -11,12 +11,23 @@ mise run build   # the site, in dist/
 
 | | |
 |---|---|
-| `src/lib.rs` | The pages, listed in `PAGES`, and the headers every response carries |
-| `templates/` | What they are drawn with, in the first language of `Sando.toml` |
+| `src/routes/__root.rs` | What every page has around it, and what a page is loaded from |
+| `src/routes/index.rs`, `about.rs`, `404.rs` | A page each, at `/`, at `/about`, and for an address that is not there |
+| `src/routes.rs` | The router, which `sdo` writes from those files |
+| `src/lib.rs` | The same pages at the path of each language, and the headers every response carries |
+| `templates/` | What they are drawn with, in the first language of `Sando.toml`, in folders named as in `src/routes/` |
 | `styles/app.css` | The stylesheet, for Tailwind |
-| `assets/` | Files published under a hashed name, which `page.asset("mark.svg")` gives |
+| `assets/` | Files published under a hashed name, which `layout.asset("mark.svg")` gives |
 | `locales/` | The translations, as gettext catalogues |
 | `Sando.toml` | The site's address, languages and build steps. Set `origin` to where it is served |
+
+## Adding a page
+
+A file in `src/routes/` is named for the address of its page, in [TanStack Router's names](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files): `about.rs` is `/about`, and `posts/$slug.rs` is `/posts/{slug}`. Make an empty one while `mise run dev` runs, and `sdo` fills it in with a page and a template to start from. It writes the router whenever a file there is added, moved or removed. `sdo routes` does so without a server running, and lists every address with the file that it is in.
+
+What a page of the site links to, `mise run build` writes; list any other under `entries` in `Sando.toml`. The links at the top of every page are in `templates/__root/nav.html`.
+
+A site that comes to need a server keeps these pages as they are: `sdo new --template askamastar` shows one whose pages change while they are open.
 
 ## Languages
 

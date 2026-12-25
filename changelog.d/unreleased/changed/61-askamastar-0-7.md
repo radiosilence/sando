@@ -1,0 +1,1 @@
+- **A site of `sdo new` is on askamastar 0.7,** whose pages say whether a build can draw them ahead.

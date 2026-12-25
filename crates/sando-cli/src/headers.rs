@@ -62,7 +62,8 @@ impl Headers {
     ) {
         self.paths.insert(path.to_owned());
         for (name, value) in headers {
-            if !NOT_THE_PATHS.contains(&name) {
+            // Cloudflare refuses a line that has a name alone.
+            if !value.is_empty() && !NOT_THE_PATHS.contains(&name) {
                 let header = (name.to_owned(), value.to_owned());
                 self.with.entry(header).or_default().insert(path.to_owned());
             }
@@ -208,6 +209,16 @@ mod tests {
 /style.1a2b3c4d.css
   cache-control: immutable
 "
+        );
+    }
+
+    #[test]
+    fn a_header_without_a_value_is_left_out() {
+        let mut headers = Headers::default();
+        headers.record("/", [("x-page", ""), ("x-frame-options", "DENY")]);
+        assert_eq!(
+            headers.render("").expect("few rules"),
+            "/\n  x-frame-options: DENY\n"
         );
     }
 

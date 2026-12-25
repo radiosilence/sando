@@ -2,12 +2,12 @@
 
 use sando::Assets;
 
-use static_example::{EMBEDDED, Site, router};
+use static_example::{EMBEDDED, router};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let site = Site::load(Assets::load(EMBEDDED)?)?;
-    axum::serve(sando::listener().await?, router(site))
+    let site = router(Assets::load(EMBEDDED)?)?;
+    axum::serve(sando::listener().await?, site)
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

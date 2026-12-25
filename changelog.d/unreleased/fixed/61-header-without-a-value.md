@@ -1,0 +1,1 @@
+- **`_headers` leaves out a header that has no value.** Cloudflare refuses such a line.

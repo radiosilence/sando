@@ -11,7 +11,7 @@ use sando::{Assets, pipeline};
 use tempfile::TempDir;
 use tower::ServiceExt as _;
 
-use static_example::{LOCALES, Site, router};
+use static_example::{LOCALES, router};
 
 /// The site, with its assets published as `sdo` publishes them, for as long as
 /// the directory is held. An empty stylesheet stands in for Tailwind's.
@@ -27,10 +27,7 @@ fn site() -> (Router, TempDir) {
     };
     pipeline::publish(staging.path(), published.path(), options).expect("the assets publish");
     let assets = Assets::open(published.path()).expect("the manifest reads");
-    (
-        router(Site::load(assets).expect("the catalogues load")),
-        published,
-    )
+    (router(assets).expect("the catalogues load"), published)
 }
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {

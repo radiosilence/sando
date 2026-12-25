@@ -7,6 +7,10 @@ package = "askamastar-example"
 bin = "askamastar-example"
 ready = "/healthz"
 
+# `sdo` writes src/routes.rs from the files in src/routes/, each of which is named
+# for the address of its page.
+[routes]
+
 [assets]
 dir = "assets"
 # Asked for by name, so published without a hash.

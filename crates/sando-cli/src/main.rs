@@ -14,15 +14,17 @@ mod dev;
 mod headers;
 mod listen;
 mod new;
+mod routes;
 mod status;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory as _, Parser, Subcommand, ValueHint};
+use routes::Edit;
 use sando::config::{BuildAs, Launch, Project};
 
 /// Cargo's colours, so `sdo` reads like the tool it sits beside.
@@ -41,6 +43,7 @@ Examples:
   sdo dev                        Develop, with every change shown in the open pages
   sdo dev --port 8080            The same, on another port
   sdo check                      Validate Sando.toml and show what it resolves to
+  sdo routes                     Write the module of the routes, and list them
   sdo build                      Prerender the site into dist/
   sdo build --as binary          One file, with the assets inside
   sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
@@ -80,6 +83,26 @@ On a terminal, it asks for what the flags leave out. For example:
     Dev(listen::Listen),
     /// Validate Sando.toml and show what it resolves to.
     Check,
+    /// Write the module of an askamastar site's routes from their files, and
+    /// list them.
+    #[command(after_help = "\
+A file is named for the address of its page, as in TanStack Router:
+  routes/index.rs            /
+  routes/books/$slug.rs      /books/{slug}
+  routes/books/$slug/-by.rs  no address: something that page needs
+  routes/__root.rs           what every page has around it
+
+The module is routes.rs, beside the directory. An empty file becomes a page,
+and one that was moved gets the address of its new name. `sdo dev` does the
+same at every change.")]
+    Routes {
+        /// Directories of routes, instead of the one that `[routes].dir` names.
+        #[arg(value_name = "DIR", value_hint = ValueHint::DirPath)]
+        dirs: Vec<PathBuf>,
+        /// Write nothing, and fail if something would have to be.
+        #[arg(long)]
+        check: bool,
+    },
     /// Build the site as it is deployed, into dist/.
     Build {
         /// What to build it as, over `[build].as` (default pages).
@@ -171,10 +194,32 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Check => {
             let (cwd, project) = discover()?;
-            print(|out| check(out, &project, &cwd))
+            let routes = find_routes(&project, Edit::Nothing)?;
+            print(|out| check(out, &project, routes.as_ref(), &cwd))
+        }
+        Command::Routes { dirs, check } => {
+            let edit = if check { Edit::Nothing } else { Edit::Files };
+            let mut found = Vec::new();
+            if dirs.is_empty() {
+                let (_, project) = discover()?;
+                let Some(done) = find_routes(&project, edit)? else {
+                    bail!(
+                        "{} has no [routes] table, which says where the routes are",
+                        routes::shown(&project.file)
+                    );
+                };
+                found.push(done);
+            }
+            for dir in &dirs {
+                // `.` has no name, and what is around a directory is looked for above it.
+                let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+                found.push(run_routes(&dir, edit)?);
+            }
+            print(|out| found.iter().try_for_each(|done| list(out, &done.routes)))
         }
         Command::Build { kind } => {
             let (cwd, project) = discover()?;
+            find_routes(&project, Edit::Module)?;
             let kind = kind.map_or(project.config.build.kind, BuildAs::from);
             let made = build::build(&project, kind, &cwd)?;
             print(|out| writeln!(out, "{made}"))
@@ -188,6 +233,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             // through it: a port that accepts connections says the app is up.
             let addr = listener.local_addr().context("reading the address")?;
             drop(listener);
+            find_routes(&project, Edit::Module)?;
             let (assets, _) = assets::build(&project)?;
             let program = app::build(&project)?;
             app::serve(&project, program, addr, &assets)
@@ -195,8 +241,50 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
+/// The site's routes, if `Sando.toml` says where they are, with their module as
+/// `edit` leaves it.
+fn find_routes(project: &Project, edit: Edit) -> anyhow::Result<Option<routes::Done>> {
+    let routes = project.config.routes.as_ref();
+    routes
+        .map(|routes| run_routes(&project.root.join(&routes.dir), edit))
+        .transpose()
+}
+
+fn run_routes(dir: &Path, edit: Edit) -> anyhow::Result<routes::Done> {
+    let done = routes::run(dir, edit);
+    let written = match &done {
+        Ok(done) => &done.written,
+        Err(problems) => &problems.written,
+    };
+    for (path, _) in written {
+        status::say("Wrote", routes::shown(path));
+    }
+    let done = done?;
+    done.warnings.iter().for_each(status::warn);
+    Ok(done)
+}
+
+/// Each route on a line: its method, its address, its file and what answers.
+fn list(out: &mut impl Write, routes: &[routes::Listed]) -> std::io::Result<()> {
+    let width = |of: fn(&routes::Listed) -> &str| routes.iter().map(|r| of(r).len()).max();
+    let address = width(|route| &route.address).unwrap_or_default();
+    let file = width(|route| &route.file).unwrap_or_default();
+    routes.iter().try_for_each(|route| {
+        writeln!(
+            out,
+            "{:4}  {:address$}  {:file$}  {}",
+            route.method, route.address, route.file, route.answer
+        )
+    })
+}
+
 /// What the configuration resolves to, for a person to read.
-fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result<()> {
+fn check(
+    out: &mut impl Write,
+    project: &Project,
+    routes: Option<&routes::Done>,
+    cwd: &Path,
+) -> std::io::Result<()> {
     let file = project.file.strip_prefix(cwd).unwrap_or(&project.file);
     writeln!(out, "{} is valid", file.display())?;
     match &project.launch {
@@ -211,6 +299,10 @@ fn check(out: &mut impl Write, project: &Project, cwd: &Path) -> std::io::Result
             writeln!(out)?;
         }
         Launch::Command { command, .. } => writeln!(out, "app: {command}")?,
+    }
+    if let (Some(config), Some(done)) = (&project.config.routes, routes) {
+        let count = status::plural(done.routes.len(), "route", "routes");
+        writeln!(out, "routes: {count} in {}", config.dir)?;
     }
     if !project.locales.is_empty() {
         writeln!(out, "locales:")?;
@@ -275,7 +367,8 @@ mod cli_tests {
             &mut script,
         );
         let script = String::from_utf8(script).expect("a completion script is text");
-        for name in ["new", "dev", "check", "build", "serve", "completions"] {
+        for command in Cli::command().get_subcommands() {
+            let name = command.get_name();
             assert!(script.contains(name), "the zsh completions name {name}");
         }
     }

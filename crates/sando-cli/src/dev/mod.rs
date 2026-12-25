@@ -7,7 +7,8 @@
 //! proxy then swaps for it. When cargo compiled nothing, the change was to a
 //! file the app reads as it runs (Typst, Markdown, a catalogue), and the same
 //! binary is started again. A template edit that changes only literal text is
-//! also shown at once, before the build finishes ([`literal`]).
+//! also shown at once, before the build finishes ([`literal`]). A change to the
+//! files of `[routes]` has their module written before that build.
 //!
 //! Each of these ends by telling every page to fetch itself again and morph
 //! the result into what is on screen (`client.js`).
@@ -19,7 +20,7 @@ mod page;
 mod proxy;
 mod watch;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, TryLockError};
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener};
@@ -41,6 +42,7 @@ use tokio::time::Instant;
 
 use crate::app::probe_addr;
 use crate::listen::Listen;
+use crate::routes::{self, Edit};
 use crate::{assets, status};
 use instance::Instance;
 use proxy::Shared;
@@ -136,6 +138,8 @@ async fn session(
         basis: None,
         dirty: true,
         restart: true,
+        rerouted: true,
+        written: HashMap::new(),
         busy: false,
         replacing: false,
         stopping: None,
@@ -183,6 +187,8 @@ struct Layout {
     roots: Vec<PathBuf>,
     /// `[assets].dir`.
     assets: Option<PathBuf>,
+    /// `[routes].dir`.
+    routes: Option<PathBuf>,
     staging: PathBuf,
     public: PathBuf,
     /// The app's package as cargo tells it from others, when cargo builds it.
@@ -281,6 +287,10 @@ impl Layout {
             .with_context(|| format!("creating {}", staging.display()))?;
         let assets = match &project.config.assets {
             Some(assets) => Some(canonical(&root.join(&assets.dir))?),
+            None => None,
+        };
+        let routes = match &project.config.routes {
+            Some(routes) => Some(canonical(&root.join(&routes.dir))?),
             None => None,
         };
         // sandō's own directories are under the site's `target/`, whichever
@@ -408,6 +418,7 @@ impl Layout {
             config,
             roots,
             assets,
+            routes,
             staging,
             public,
             package,
@@ -470,6 +481,23 @@ fn read_tree(dir: &Path, out: &mut Snapshot) {
     }
 }
 
+/// Whether `path` is one of the files `written`, with that text, or a directory
+/// of nothing else. It stops at the first that is not, since the directory may be
+/// a whole repository.
+fn is_as_written(path: &Path, written: &HashMap<PathBuf, String>) -> bool {
+    if !written.keys().any(|file| file.starts_with(path)) {
+        return false;
+    }
+    if let Some(text) = written.get(path) {
+        return std::fs::read_to_string(path).is_ok_and(|now| now == *text);
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    let mut entries = entries.flatten().peekable();
+    entries.peek().is_some() && entries.all(|entry| is_as_written(&entry.path(), written))
+}
+
 /// What a job spawned by the session reports.
 enum Done {
     Built {
@@ -501,6 +529,11 @@ struct Session {
     /// Whether one of those changes is the app's rather than a step's, so
     /// that the app is restarted even when cargo compiles nothing.
     restart: bool,
+    /// Whether the files of the routes changed since their module was written.
+    rerouted: bool,
+    /// Each file that `sdo` wrote before a build, with its text, by which a
+    /// change that was its own is told from another.
+    written: HashMap<PathBuf, String>,
     /// Whether a build or a start is under way.
     busy: bool,
     /// Whether the instance starting replaces one stopped for it, or for one
@@ -621,6 +654,7 @@ impl Session {
         }
         self.project = project;
         self.layout = layout;
+        self.rerouted = true;
         self.shared.config_read();
         status::say("Reloaded", "Sando.toml");
     }
@@ -645,6 +679,12 @@ impl Session {
             status::say("Kept", "the app running: only a step's files changed");
             return;
         }
+        if std::mem::take(&mut self.rerouted) && !self.reroute() {
+            // They are wrong until they are written, whatever changes next.
+            self.rerouted = true;
+            self.restart = restart;
+            return;
+        }
         self.busy = true;
         self.shared.building();
         let snapshot = self.layout.snapshot();
@@ -663,6 +703,49 @@ impl Session {
                 restart,
             });
         });
+    }
+
+    /// Brings the module of the routes in line with their files, and returns
+    /// whether there is something to build.
+    fn reroute(&mut self) -> bool {
+        let Some(dir) = &self.layout.routes else {
+            return true;
+        };
+        let mut done = routes::run(dir, Edit::Files);
+        let written = match &mut done {
+            Ok(done) => std::mem::take(&mut done.written),
+            Err(problems) => std::mem::take(&mut problems.written),
+        };
+        for (path, text) in written {
+            status::say("Wrote", routes::shown(&path));
+            self.written.insert(path, text);
+        }
+        match done {
+            Ok(done) => {
+                done.warnings.iter().for_each(status::warn);
+                true
+            }
+            Err(problems) if problems.are_rustc_s => true,
+            Err(problems) => {
+                let failure = Failure {
+                    title: "The routes do not make a router".to_owned(),
+                    detail: problems.to_string(),
+                };
+                status::error(format_args!("{}\n{}", failure.title, failure.detail));
+                self.shared.failed(failure);
+                false
+            }
+        }
+    }
+
+    /// Whether what is at `path` is all as `sdo` wrote it, so that the build it
+    /// was written for has it.
+    fn is_own(&mut self, path: &Path) -> bool {
+        if is_as_written(path, &self.written) {
+            return true;
+        }
+        self.written.retain(|file, _| !file.starts_with(path));
+        false
     }
 
     fn finished(&mut self, done: Done, jobs: &mpsc::UnboundedSender<Done>) {
@@ -793,6 +876,7 @@ impl Session {
 
     fn changed(&mut self, paths: &[PathBuf], jobs: &mpsc::UnboundedSender<Done>) {
         let layout = Arc::clone(&self.layout);
+        let paths: Vec<_> = paths.iter().filter(|path| !self.is_own(path)).collect();
         let mut publish = false;
         let mut app = Vec::new();
         let mut template = false;
@@ -814,6 +898,12 @@ impl Session {
             }
             if *path == layout.config {
                 self.reload = true;
+            }
+            if let Some(routes) = &layout.routes {
+                // A folder that was moved here is named for all that is in it.
+                self.rerouted |= path.starts_with(routes)
+                    || routes.starts_with(path)
+                    || path.with_extension("") == *routes;
             }
             if path.starts_with(&layout.staging) {
                 publish = true;
@@ -1140,6 +1230,25 @@ pub fn plain(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_sdo_wrote_is_told_from_anything_else() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let (new, page) = (dir.path().join("new"), dir.path().join("new/page.html"));
+        std::fs::create_dir(&new).expect("a folder");
+        std::fs::write(&page, "as written").expect("a file");
+        let written = HashMap::from([(page.clone(), "as written".to_owned())]);
+        assert!(is_as_written(&page, &written));
+        assert!(is_as_written(&new, &written));
+        assert!(!is_as_written(&page, &HashMap::new()));
+
+        let other = dir.path().join("other.rs");
+        std::fs::write(&other, "").expect("a file");
+        assert!(!is_as_written(&other, &written));
+        assert!(!is_as_written(dir.path(), &written));
+        std::fs::write(&page, "as edited").expect("a file");
+        assert!(!is_as_written(&page, &written));
+    }
 
     #[test]
     fn escape_sequences_are_removed_for_the_page() {

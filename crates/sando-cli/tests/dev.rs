@@ -3,9 +3,10 @@
 //! is reported while the previous app serves on; an asset is republished
 //! without a restart; a file the app is not compiled from restarts it; a
 //! document that is not HTML is framed; and Datastar's requests are left as
-//! they are. And on an app `sdo` does not build, the stand-in in `stub`: a
-//! literal edit to a template is patched in all the same, and the app is
-//! restarted.
+//! they are. On a site that `sdo new` writes: a file among its routes is a page
+//! as soon as it is there, at the address of its name. And on an app `sdo` does
+//! not build, the stand-in in `stub`: a literal edit to a template is patched in
+//! all the same, and the app is restarted.
 //!
 //! The copy is a package of its own, depending on sando by path and starting
 //! from the workspace's lockfile so it resolves the same versions. It builds
@@ -394,6 +395,110 @@ fn dev_brings_each_kind_of_change_into_the_page() {
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "stopping on SIGTERM is success: {status}");
+}
+
+/// An askamastar site as `sdo new` writes it, on this checkout's sando.
+fn written(workspace: &Path) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let made = Command::new(env!("CARGO_BIN_EXE_sdo"))
+        .args(["new", ".", "--template", "askamastar", "--deploy", "binary"])
+        .args(["--name", "list", "--no-git"])
+        .current_dir(dir.path())
+        .status()
+        .expect("running sdo new");
+    assert!(made.success(), "sdo new writes a site");
+    std::fs::copy(workspace.join("Cargo.lock"), dir.path().join("Cargo.lock"))
+        .expect("copying the lockfile");
+    std::fs::create_dir(dir.path().join(".cargo")).expect("creating .cargo/");
+    let sando = workspace.join("crates/sando");
+    std::fs::write(
+        dir.path().join(".cargo/config.toml"),
+        format!("[patch.crates-io]\nsando = {{ path = {sando:?} }}\n"),
+    )
+    .expect("naming this checkout");
+    dir
+}
+
+#[test]
+fn dev_has_a_page_for_each_file_of_the_routes() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = workspace.canonicalize().expect("the workspace");
+    let dir = written(&workspace);
+    let routes = dir.path().join("src/routes");
+    let addr = free_addr();
+    let mut sdo = Guard(
+        Command::new(env!("CARGO_BIN_EXE_sdo"))
+            .args(["dev", "--addr", &addr.to_string()])
+            .current_dir(dir.path())
+            .env("CARGO_TARGET_DIR", workspace.join("target/e2e"))
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starting sdo"),
+    );
+    let stderr = sdo.0.stderr.take().expect("sdo's stderr");
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            eprintln!("{line}");
+            send.send(line).ok();
+        }
+    });
+    line(&lines, "Serving http", BUILD_TIMEOUT);
+    let events = events(addr);
+    let nth = |status: &serde_json::Value| -> usize {
+        let generation = generation(status);
+        let nth = generation.rsplit('.').next().expect("it ends in a number");
+        nth.parse().expect("a number")
+    };
+    let mut count = nth(&status(&events, CHANGE_TIMEOUT, "it says hello", |_| true));
+    let mut built = |what: &str| {
+        count += 1;
+        let done = status(&events, CHANGE_TIMEOUT, what, |status| {
+            nth(status) >= count && !status["building"].as_bool().unwrap_or(true)
+        });
+        assert!(done["failure"].is_null(), "{what}: {done}");
+        // What `sdo` wrote for it is no change to build again for.
+        assert_eq!(nth(&done), count, "{what}");
+    };
+    let code = |path: &str| get(addr, path, &[]).0;
+
+    // An empty file is a page in the site's layout, with a template.
+    std::fs::write(routes.join("about.rs"), "").expect("making a page");
+    built("there is a page");
+    let (_, page) = get(addr, "/about", &[]);
+    assert!(page.contains("<h1>/about</h1>"), "{page}");
+    assert!(page.contains("rel=\"canonical\""), "in the layout: {page}");
+
+    // One with a parameter, under whose address another page has its forms.
+    std::fs::create_dir(routes.join("items")).expect("making a folder");
+    std::fs::write(routes.join("items/$id.rs"), "").expect("making a page");
+    built("there is a page with a parameter");
+    assert_eq!(code("/items/7"), 200);
+
+    // Moved, a page has the address of its new name.
+    std::fs::rename(routes.join("about.rs"), routes.join("who.rs")).expect("moving a page");
+    built("the page has moved");
+    assert_eq!((code("/who"), code("/about")), (200, 404));
+
+    // Two files for one address: said, while the last good app serves on.
+    let twice = routes.join("items.$id.rs");
+    std::fs::copy(routes.join("items/$id.rs"), &twice).expect("copying a page");
+    let failed = status(&events, CHANGE_TIMEOUT, "a failure stands", |status| {
+        !status["failure"].is_null()
+    });
+    let detail = failed["failure"]["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("`items.$id.rs` is named for `/items/{id}` too"),
+        "{failed}"
+    );
+    assert_eq!(code("/items/7"), 200);
+    std::fs::remove_file(twice).expect("removing the copy");
+    built("the copy is gone");
+
+    std::fs::remove_dir_all(routes.join("items")).expect("removing a page");
+    built("the page is gone");
+    assert_eq!((code("/items/7"), code("/")), (404, 200));
 }
 
 #[test]
