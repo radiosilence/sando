@@ -1,6 +1,6 @@
 //! `/search`, the books that have a text in their title or their author's name.
 
-use askamastar::{Page, get, view};
+use askamastar::{Address as _, Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
