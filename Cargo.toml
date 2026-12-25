@@ -41,6 +41,7 @@ tokio = { version = "1.54.1", default-features = false }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", default-features = false }
+tower-layer = "0.3.3"
 tower-service = "0.3.3"
 # No TLS: sdo only crawls the app it started, over loopback.
 ureq = { version = "3.5", default-features = false }

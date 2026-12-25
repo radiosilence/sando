@@ -12,6 +12,8 @@
 //! - [`Assets`] (feature `assets`) gives templates the published name of
 //!   each asset and serves them, from the directory `sdo` published or from
 //!   the program itself.
+//! - [`prerendered`] (feature `assets`) serves the pages that `sdo build` drew
+//!   ahead and built into the program.
 //! - [`pipeline`] (feature `pipeline`) is the hashing and rewriting `sdo`
 //!   publishes assets with.
 //!
@@ -34,11 +36,15 @@ mod listener;
 pub mod manifest;
 #[cfg(feature = "pipeline")]
 pub mod pipeline;
+#[cfg(feature = "assets")]
+mod prerendered;
 
 #[cfg(feature = "assets")]
 pub use assets::{AssetService, Assets, AssetsError, Body as AssetBody};
 #[cfg(feature = "assets")]
 pub use manifest::{HOUR, IMMUTABLE};
+#[cfg(feature = "assets")]
+pub use prerendered::{PrerenderedLayer, PrerenderedService, prerendered};
 
 #[cfg(all(feature = "listener", not(target_family = "wasm")))]
 pub use listener::{ListenerError, listener};
@@ -123,6 +129,17 @@ pub struct Embedded {
     pub bytes: Option<&'static [u8]>,
 }
 
+/// A page the program carries, as `PRERENDERED` lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prerendered {
+    /// The path the app was asked for: `/about`.
+    pub path: &'static str,
+    /// The headers it answered with, but for those that belong to one answer
+    /// alone, such as its date.
+    pub headers: &'static [(&'static str, &'static str)],
+    pub body: &'static [u8],
+}
+
 /// Includes the constants [`build::configure`] wrote from `Sando.toml`.
 ///
 /// Always:
@@ -131,6 +148,9 @@ pub struct Embedded {
 /// - `EMBEDDED: Option<&[sando::Embedded]>`, the assets of a program that
 ///   `sdo build` makes to be deployed, for `Assets::load`. `None` in any
 ///   other build.
+/// - `PRERENDERED: &[sando::Prerendered]`, the pages of one, for
+///   `sando::prerendered`, if it is a binary and `[prerender].enabled` is
+///   true. Empty in any other build.
 ///
 /// When `Sando.toml` sets them, and absent otherwise, so code that needs one
 /// fails to compile against a configuration without it:
