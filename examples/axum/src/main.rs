@@ -4,8 +4,9 @@
 
 use askama::Template;
 use axum::Router;
-use axum::response::Html;
+use axum::response::{Html, IntoResponse};
 use axum::routing::get;
+use sando::manifest::PRERENDER;
 use sando::{Assets, Locale};
 
 sando::include_config!();
@@ -19,17 +20,19 @@ struct Index {
     stylesheet: String,
 }
 
-fn index(locale: &'static Locale, assets: &Assets) -> Html<String> {
+/// The page, which is drawn from constants, so `sdo build` is told that it can
+/// draw it once for everyone.
+fn index(locale: &'static Locale, assets: &Assets) -> impl IntoResponse + use<> {
     let page = Index {
         locale,
         locales: LOCALES,
         canonical: format!("{ORIGIN}{}", locale.url("/")),
         stylesheet: assets.href("style.css"),
     };
-    Html(
-        page.render()
-            .expect("the template renders from constants alone"),
-    )
+    let html = page
+        .render()
+        .expect("the template renders from constants alone");
+    ([(PRERENDER, "true")], Html(html))
 }
 
 #[tokio::main]
@@ -45,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         );
     }
     let app = app.fallback_service(assets.service());
+    let app = app.layer(sando::prerendered(PRERENDERED));
 
     let listener = sando::listener().await?;
     axum::serve(listener, app)

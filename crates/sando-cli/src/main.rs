@@ -6,6 +6,7 @@
 //! for `[app].ready` to answer 200. Each command finds `Sando.toml` by walking
 //! up from the current directory, as cargo finds `Cargo.toml`.
 
+mod ahead;
 mod app;
 mod assets;
 mod build;

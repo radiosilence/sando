@@ -414,7 +414,8 @@ fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.starts_with("Built dist/axum-example (") && stdout.contains("with 3 assets inside"),
+        stdout.starts_with("Built dist/axum-example (")
+            && stdout.contains("with 3 assets and 3 pages inside"),
         "{stdout}"
     );
 
@@ -434,7 +435,14 @@ fn a_binary_runs_with_its_assets_inside_and_nothing_beside_it() {
             .expect("starting the binary"),
     );
 
+    // The app says of each page it draws that it can be drawn ahead. What was is
+    // answered without that.
     let page = get(&addr, "/");
+    assert!(page.contains("content-type: text/html"), "{page}");
+    assert!(!page.contains("sando-prerender"), "{page}");
+    assert!(get(&addr, "/de-DE/").contains("Deutsch"));
+    let drawn_now = get(&addr, "/?drawn=now");
+    assert!(drawn_now.contains("sando-prerender: true"), "{drawn_now}");
     let stylesheet = attribute(&page, "href", "/style.");
     let css = get(&addr, stylesheet);
     assert!(css.starts_with("HTTP/1.1 200 OK"), "{css}");
