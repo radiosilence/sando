@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+### Added
+
+- **A site can be at a path of another.** `Assets::under("/shop")` has `href` lead there, and `sando::build::carry()`, with the features `build` and `pipeline`, builds the assets into a site that cargo alone compiles, as it does a dependency.
+
+### Internal
+
+- **The examples job runs the API that `examples/graphql` is drawn from.** Its pages are drawn as it is built.
+
 ## 0.9.1
 
 ### Fixed

@@ -320,10 +320,10 @@ source = "content/cv.typ"
 
 ```toml
 [dependencies]
-sando = "0.9"
+sando = "0.10"
 
 [build-dependencies]
-sando = { version = "0.9", features = ["build"] }
+sando = { version = "0.10", features = ["build"] }
 ```
 
 The default feature is `listener`; `assets` adds `sando::Assets`.
