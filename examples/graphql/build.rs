@@ -2,7 +2,11 @@
 //! API's schema, which every query is checked against.
 
 fn main() {
-    if let Err(error) = sando::build::configure() {
+    #[cfg(not(feature = "carried"))]
+    let configured = sando::build::configure();
+    #[cfg(feature = "carried")]
+    let configured = sando::build::carry();
+    if let Err(error) = configured {
         panic!("{error}");
     }
     let schema = cynic_codegen::register_schema("shop").from_sdl_file("schema.graphql");

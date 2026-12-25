@@ -11,7 +11,7 @@ use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::map_response;
 use axum::response::Response;
 use axum::routing::get;
-use sando::Assets;
+use sando::{Assets, AssetsError};
 
 use api::Api;
 
@@ -32,6 +32,13 @@ pub fn router(shop: Shop) -> Router {
         .layer(map_response(secure))
         .layer(sando::prerendered(PRERENDERED))
         .with_state(shop)
+}
+
+/// The site at `path` of another, with the assets that the feature `carried`
+/// builds in. Without that, they are where `sdo` says.
+pub fn under(path: &str, api: Api) -> Result<Router, AssetsError> {
+    let assets = Assets::load(EMBEDDED)?.under(path);
+    Ok(router(Shop { assets, api }).under(path))
 }
 
 /// What every response carries. Datastar compiles its expressions, which takes

@@ -29,5 +29,9 @@ tokio = { workspace = true, features = ["net"] }
 cynic-codegen = { version = "3.14", default-features = false }
 sando = { workspace = true, features = ["build"] }
 
+[features]
+# The assets are built in by cargo alone, for a site that has this one in it.
+carried = ["sando/pipeline"]
+
 [lints]
 workspace = true

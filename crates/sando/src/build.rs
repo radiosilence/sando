@@ -22,6 +22,53 @@ use crate::manifest::{self, Manifest, Pages};
 /// `$OUT_DIR/sando.rs`. Returns the project, so the build script can read
 /// its own `[ext.*]` table.
 pub fn configure() -> Result<Project, Error> {
+    write(|_| Ok(None))
+}
+
+/// [`configure`], for a program that carries its assets however it is built:
+/// `EMBEDDED` is never `None`. Without `sdo build` to publish them, this
+/// publishes the files of `[assets].dir` as `sdo` does.
+///
+/// It is for a site that another one has in it as a dependency, which cargo
+/// alone compiles. `sdo dev` has nothing to show of a stylesheet that changed
+/// in a program that carries one, so a site that is also run by itself does
+/// this by a cargo feature, which the other turns on.
+///
+/// It runs no `[[steps]]`, and fails for a site whose assets need one.
+#[cfg(feature = "pipeline")]
+pub fn carry() -> Result<Project, Error> {
+    write(|project| {
+        let invalid = |message| Error::Invalid {
+            path: project.root.join(crate::config::FILE),
+            message,
+        };
+        let mut steps = project.config.steps.iter();
+        if let Some(step) = steps.find(|step| step.build.is_some()) {
+            return Err(invalid(format!(
+                "steps: `{}` makes assets, which only sdo runs, so this site cannot carry them by itself",
+                step.name
+            )));
+        }
+        let published = env_path("OUT_DIR").join("sando-assets");
+        let assets = project.config.assets.as_ref();
+        let assets = assets.ok_or_else(|| invalid("there are no `[assets]` to carry".into()))?;
+        let dir = project.root.join(&assets.dir);
+        println!("cargo::rerun-if-changed={}", dir.display());
+        let options = crate::pipeline::Options {
+            fixed: &assets.fixed,
+            origin: project.config.site.origin.as_deref(),
+        };
+        crate::pipeline::publish(&dir, &published, options)
+            .map_err(|error| invalid(format!("assets: {error}")))?;
+        Ok(Some(published))
+    })
+}
+
+/// Writes the constants. The assets are those that `sdo build` published, or
+/// else those in the directory that `publish` answers.
+fn write(
+    publish: impl FnOnce(&Project) -> Result<Option<PathBuf>, Error>,
+) -> Result<Project, Error> {
     let start = env_path("CARGO_MANIFEST_DIR");
     let out = env_path("OUT_DIR");
     let file = crate::config::find(&start)?;
@@ -32,9 +79,12 @@ pub fn configure() -> Result<Project, Error> {
         println!("cargo::rerun-if-changed={}", path.display());
     }
     println!("cargo::rerun-if-env-changed={}", manifest::EMBED);
-    let embedded = match std::env::var_os(manifest::EMBED) {
+    let published = match std::env::var_os(manifest::EMBED) {
+        Some(published) => Some(PathBuf::from(published)),
+        None => publish(&project)?,
+    };
+    let embedded = match published {
         Some(published) => {
-            let published = PathBuf::from(published);
             let manifest = published.join(manifest::FILE);
             println!("cargo::rerun-if-changed={}", manifest.display());
             // A Worker's assets are served in front of it.

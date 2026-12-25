@@ -1,0 +1,1 @@
+- **A site can be at a path of another.** `Assets::under("/shop")` has `href` lead there, and `sando::build::carry()`, with the features `build` and `pipeline`, builds the assets into a site that cargo alone compiles, as it does a dependency.

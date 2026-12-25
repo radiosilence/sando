@@ -57,7 +57,12 @@ pub enum AssetsError {
 
 /// The published assets. Cloning shares them.
 #[derive(Debug, Clone)]
-pub struct Assets(Arc<Source>);
+pub struct Assets {
+    source: Arc<Source>,
+    /// What each address begins with, of a site that is not at the root of its
+    /// origin: `/shop`, or nothing.
+    under: Arc<str>,
+}
 
 /// Where the published assets are.
 #[derive(Debug)]
@@ -81,7 +86,7 @@ impl Assets {
     /// nothing beside it once `sdo build` has made it a binary or a Worker.
     pub fn load(embedded: Option<&'static [Embedded]>) -> Result<Self, AssetsError> {
         match embedded {
-            Some(assets) => Ok(Self(Arc::new(Source::Embedded(assets)))),
+            Some(assets) => Ok(Self::of(Source::Embedded(assets))),
             #[cfg(not(target_family = "wasm"))]
             None => Self::from_env(),
             #[cfg(target_family = "wasm")]
@@ -99,7 +104,29 @@ impl Assets {
     /// The assets `sdo` published into `dir`.
     #[cfg(not(target_family = "wasm"))]
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, AssetsError> {
-        Directory::open(dir.into()).map(|dir| Self(Arc::new(Source::Directory(dir))))
+        Directory::open(dir.into()).map(|dir| Self::of(Source::Directory(dir)))
+    }
+
+    fn of(source: Source) -> Self {
+        Self {
+            source: Arc::new(source),
+            under: "".into(),
+        }
+    }
+
+    /// The same assets, for a site that is at `path` of another: `href` then
+    /// begins with it. The router that puts the site there takes it off again
+    /// before [`service`](Self::service) is asked, as axum's `nest` does.
+    ///
+    /// What one asset says of another, such as a `url()` in a stylesheet, was
+    /// written as they were published, and is from the root unless it is
+    /// relative.
+    #[must_use]
+    pub fn under(&self, path: &str) -> Self {
+        Self {
+            source: Arc::clone(&self.source),
+            under: path.trim_end_matches('/').into(),
+        }
     }
 
     /// The URL of the asset whose source path is `name`: `/logo.a1b2c3d4.png`
@@ -111,7 +138,7 @@ impl Assets {
     /// assets as literals, so an unknown one is a mistake in the template, and
     /// the page that names it fails rather than linking to nothing.
     pub fn href(&self, name: &str) -> String {
-        let published = match &*self.0 {
+        let published = match &*self.source {
             #[cfg(not(target_family = "wasm"))]
             Source::Directory(dir) => dir.published(name),
             Source::Embedded(assets) => assets
@@ -121,7 +148,7 @@ impl Assets {
                 .ok_or_else(|| assets.iter().map(|asset| asset.name.to_owned()).collect()),
         };
         match published {
-            Ok(published) => format!("/{published}"),
+            Ok(published) => format!("{}/{published}", self.under),
             Err(names) => {
                 let names: Vec<_> = names;
                 panic!("no asset `{name}`. Available: {}", names.join(", "))
@@ -132,7 +159,7 @@ impl Assets {
     /// The directory the assets are published in, unless the program carries
     /// them.
     pub fn dir(&self) -> Option<&Path> {
-        match &*self.0 {
+        match &*self.source {
             #[cfg(not(target_family = "wasm"))]
             Source::Directory(dir) => Some(dir.path()),
             Source::Embedded(_) => None,
@@ -180,7 +207,7 @@ impl<B: Send + 'static> Service<Request<B>> for AssetService {
         let path = percent_encoding::percent_decode_str(path)
             .decode_utf8_lossy()
             .into_owned();
-        let answer = match &*self.0.0 {
+        let answer = match &*self.0.source {
             Source::Directory(dir) => dir.is_hashed(&path).map(|is_hashed| {
                 let file = tower_http::services::ServeFile::new(dir.path().join(path));
                 served(file, request, is_hashed)
@@ -267,6 +294,17 @@ mod tests {
         let dir = published(&[], &[("style.css", "style.1a2b3c4d.css")]);
         let assets = Assets::open(dir.path()).expect("the manifest reads");
         assert_eq!(assets.href("style.css"), "/style.1a2b3c4d.css");
+    }
+
+    #[test]
+    fn a_site_under_another_names_its_assets_there() {
+        let dir = published(&[], &[("style.css", "style.1a2b3c4d.css")]);
+        let assets = Assets::open(dir.path()).expect("the manifest reads");
+        for path in ["/shop", "/shop/"] {
+            let href = assets.under(path).href("style.css");
+            assert_eq!(href, "/shop/style.1a2b3c4d.css");
+        }
+        assert_eq!(assets.under("/").href("style.css"), "/style.1a2b3c4d.css");
     }
 
     #[test]
@@ -413,6 +451,6 @@ mod tests {
         expected = "no asset `missing.css`. Available: robots.txt, style.css, video.mp4"
     )]
     fn href_lists_what_the_program_carries() {
-        Assets(Arc::new(Source::Embedded(EMBEDDED))).href("missing.css");
+        Assets::of(Source::Embedded(EMBEDDED)).href("missing.css");
     }
 }
