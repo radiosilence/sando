@@ -210,7 +210,7 @@ A binary carries its pages, and serves them by a layer, which goes around the re
 let app = router.layer(sando::prerendered(PRERENDERED));
 ```
 
-The build fails without it. The page is answered with the headers that the app gave it, and an address with a search goes to the app. A Worker needs no layer: its pages go to `dist/` with the assets, for Cloudflare to serve before the Worker is asked, whatever the search. The app that is run for them is the package's binary, which `sdo dev` runs.
+The build fails without it. It also has to be able to run the binary, so one for another system or processor is built there. The page is answered with the headers that the app gave it, and an address with a search goes to the app. A Worker needs no layer: its pages go to `dist/` with the assets, for Cloudflare to serve before the Worker is asked, whatever the search. The app that is run for them is the package's binary, which `sdo dev` runs.
 
 ## Deploying
 
