@@ -10,7 +10,10 @@ mise run check   # formatting, lints, templates and tests
 
 | | |
 |---|---|
-| `src/list.rs` | The page: its address, what it loads, and what its forms do |
+| `src/routes.rs` | Where everything is: which files `src/routes/` has |
+| `src/routes/__root.rs` | What every page has around it |
+| `src/routes/index.rs` | The page at `/`: its address, and what it loads |
+| `src/routes/index/_actions.rs` | What its forms do |
 <!-- sdo-new: memory -->
 | `src/items.rs` | Where the list is kept, and who is told when it changes. In memory, so it begins again when the app does |
 <!-- sdo-new: end -->
@@ -22,18 +25,22 @@ mise run check   # formatting, lints, templates and tests
 | `src/items.rs` | The same in memory, for `mise run dev` and the tests |
 | `src/worker.rs` | The site on Cloudflare: all of it in one Durable Object |
 <!-- sdo-new: end -->
-| `src/lib.rs` | The router, and the headers its responses carry |
+| `src/lib.rs` | The site around its pages, and the headers its responses carry |
 <!-- sdo-new: binary container -->
 | `src/main.rs` | The server: its limits, and how it stops |
 <!-- sdo-new: end -->
 <!-- sdo-new: workers -->
 | `src/main.rs` | The site as a server, for `mise run dev` |
 <!-- sdo-new: end -->
-| `templates/`, `assets/` | What the page is drawn with. An asset is named with `Assets::href`, which gives its published address |
+| `templates/`, `assets/` | What the pages are drawn with, the templates in folders named as in `src/routes/`. An asset is named with `Assets::href`, which gives its published address |
 <!-- sdo-new: koan -->
 | `styles/app.css` | The stylesheet, for Tailwind, over the kōan web kit's |
 <!-- sdo-new: end -->
 | `Sando.toml` | The site's address and how it is built. Set `origin` to where it is served |
+
+## Adding a page
+
+A file in `src/routes/` is named for the address of its page, in [TanStack Router's way](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files): `items/id.rs` is `/items/{id}`. It has the address, what the page loads, what is done there and a `router` that lists them, as `index.rs` does. `src/routes.rs` names the file and merges its router. A name that begins with `_` is in no address, and holds what a page is made of.
 <!-- sdo-new: koan -->
 
 ## The kōan web kit

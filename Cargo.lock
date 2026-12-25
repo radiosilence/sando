@@ -1585,8 +1585,8 @@ name = "static-example"
 version = "0.6.1"
 dependencies = [
  "anyhow",
- "askama",
  "askama_gettext",
+ "askamastar",
  "axum",
  "icu_provider",
  "sando",

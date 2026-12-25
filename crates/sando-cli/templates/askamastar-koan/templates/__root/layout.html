@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    {{ koan_kit_web::Head::new(layout.stylesheet) }}
+    <title>{% block title %}{% endblock %}</title>
+    <link rel="canonical" href="{{ layout.canonical }}">
+    {{ askamastar::head() }}
+  </head>
+  <body{{ askamastar::body() }}>
+    <main class="mx-auto grid max-w-panel gap-4 p-6">{% block main %}{% endblock %}</main>
+  </body>
+</html>

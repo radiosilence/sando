@@ -5,7 +5,7 @@
 //! This is the site, given its state. `main.rs` makes the state and serves it.
 
 pub mod items;
-mod list;
+mod routes;
 
 use askamastar::RouterExt as _;
 use axum::Router;
@@ -29,12 +29,7 @@ pub struct App {
 const BODY_LIMIT: usize = 64 * 1024;
 
 pub fn router(app: App) -> Router {
-    Router::new()
-        .page::<list::List>()
-        .handle(list::add)
-        .handle(list::tick)
-        .handle(list::remove)
-        .handle(list::buy)
+    routes::router()
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())

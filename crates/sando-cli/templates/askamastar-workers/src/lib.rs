@@ -7,7 +7,7 @@
 
 #[cfg_attr(target_family = "wasm", path = "items/durable.rs")]
 pub mod items;
-mod list;
+mod routes;
 #[cfg(target_family = "wasm")]
 mod worker;
 
@@ -33,12 +33,7 @@ pub struct App {
 const BODY_LIMIT: usize = 64 * 1024;
 
 pub fn router(app: App) -> Router {
-    Router::new()
-        .page::<list::List>()
-        .handle(list::add)
-        .handle(list::tick)
-        .handle(list::remove)
-        .handle(list::buy)
+    routes::router()
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
         .fallback_service(app.assets.service())

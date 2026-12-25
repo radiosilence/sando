@@ -1,6 +1,6 @@
-{% extends "layout.html" %}
+{% extends "__root/layout.html" %}
 {% block title %}{{ __p("Nav", "About") }}{% endblock %}
 {% block main %}
   <h1>{{ __p("Nav", "About") }}</h1>
-  <p>{{ __("The pages are listed in %{file}.").with("file", "src/lib.rs") }}</p>
+  <p>{{ __("The pages are listed in %{file}.").with("file", "src/routes.rs") }}</p>
 {% endblock %}

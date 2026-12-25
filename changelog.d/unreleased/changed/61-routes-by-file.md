@@ -1,0 +1,1 @@
+- **`sdo new` writes a site whose files are named for its addresses.** The pages of every template are in `src/routes/`, in TanStack Router's names as askamastar recommends them, so `items/id.rs` is `/items/{id}`, and the templates are in folders of the same names.

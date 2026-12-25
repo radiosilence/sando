@@ -26,7 +26,7 @@ sdo new kiosk --template minimal --deploy binary --look koan
 |---|---|---|
 | `askamastar` | An application on [askamastar](https://askamastar.radiosilence.dev): a list whose open pages keep themselves up to date. All that keeps the list is in `src/items.rs`. | `binary`: the server as one file, with its assets inside<br>`container`: an image of that file alone, with a `compose.yaml` and a `kubernetes.yaml` that run it<br>`workers`: the whole site in one Durable Object on Cloudflare Workers |
 | `minimal` | A server on axum and askama: one page with a form, to grow into anything | the same, but that on Workers it is a Worker alone, which keeps nothing |
-| `static` | A site written out as files: askama templates, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web, with a `kubernetes.yaml`<br>`workers`: static assets on Cloudflare Workers |
+| `static` | A site written out as files: askamastar's pages without its script, a language or several through gettext, and Tailwind | `files`: `dist/`, for any static host<br>`container`: an image of it on nano-web, with a `kubernetes.yaml`<br>`workers`: static assets on Cloudflare Workers |
 
 Where an application keeps its state follows from how it runs, since each open page has to be told of a change wherever it was made:
 
@@ -37,6 +37,8 @@ Where an application keeps its state follows from how it runs, since each open p
 | A Cloudflare Worker | The SQLite of the Durable Object that the site runs in | `--deploy workers` |
 
 `--look koan` draws any of them with [koan-kit-web](https://crates.io/crates/koan-kit-web), the kōan web kit: its colours and type, in a stylesheet that Tailwind compiles from the crate's source, and in an application its controls. Without it a site has a short stylesheet of its own. With `--template minimal` it is the kit and nothing else, and with `askamastar` the two together.
+
+In each, `src/routes.rs` lists the files of `src/routes/`, and a file there is named for the address of its page, as [askamastar recommends](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files) in TanStack Router's names: `index.rs` is `/`, and `items/id.rs` would be `/items/{id}`. What a page is made of is beside it, in files that begin with `_`.
 
 Every template has `mise.toml` with its tools and its `dev`, `build` and `check` tasks, security headers with a test of them, and a README that says what is where. The files are the site's own: nothing in it knows that it was generated, and it depends on `sando` as any other site does.
 

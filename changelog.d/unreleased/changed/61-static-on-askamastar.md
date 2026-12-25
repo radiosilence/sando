@@ -1,0 +1,1 @@
+- **The `static` template has askamastar's pages.** A site that is written out as files is made as an application is, with typed links and a view for each page, and still sends the browser no script.

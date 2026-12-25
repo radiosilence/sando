@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="{{ layout.locale().code }}" dir="{{ layout.locale().direction }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}{% endblock %}</title>
+    <link rel="canonical" href="{{ layout.canonical(layout.locale()) }}">
+    {% if layout.locales().len() > 1 %}
+      {% for locale in layout.locales() %}
+        <link rel="alternate" hreflang="{{ locale.code }}" href="{{ layout.canonical(locale) }}">
+      {% endfor %}
+    {% endif %}
+    <link rel="icon" type="image/svg+xml" href="{{ layout.asset("mark.svg") }}">
+    <link rel="stylesheet" href="{{ layout.asset("style.css") }}">
+  </head>
+  <body class="mx-auto max-w-2xl space-y-8 p-6">
+    <nav class="flex gap-6">
+      <a{{ Home::at().link() }}>{{ __p("Nav", "Home") }}</a>
+      <a{{ About::at().link() }}>{{ __p("Nav", "About") }}</a>
+    </nav>
+    <main class="space-y-4">{% block main %}{% endblock %}</main>
+    {% if layout.locales().len() > 1 %}
+      <nav class="flex flex-wrap gap-6" aria-label="{{ __("Languages") }}">
+        {% for locale in layout.locales() %}
+          <a
+            href="{{ locale.url("/") }}"
+            hreflang="{{ locale.code }}"
+            lang="{{ locale.code }}"{% if locale.code == layout.locale().code %} aria-current="true"{% endif %}
+          >{{ locale.name }}</a>
+        {% endfor %}
+      </nav>
+    {% endif %}
+  </body>
+</html>

@@ -15,7 +15,7 @@ sdo serve    # the release build
 
 The list is in memory (`src/items.rs`), so it begins again whenever the app does, a rebuild under `sdo dev` included.
 
-This is the site that `sdo new --template askamastar` writes. The library is the site, given its state, and `src/main.rs` makes the state and serves it, so that keeping the list elsewhere, or running somewhere that has no socket to listen on, changes one file.
+This is the site that `sdo new --template askamastar` writes. The library is the site, given its state, and `src/main.rs` makes the state and serves it, so that keeping the list elsewhere, or running somewhere that has no socket to listen on, changes one file. Its pages are in `src/routes/`, each in the file that is [named for its address](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files).
 
 ## Under sdo dev
 
