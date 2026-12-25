@@ -129,7 +129,7 @@ fn bring(dir: &Path, edit: Edit, done: &mut Done) -> Result<(), Problems> {
     }
     done.routes = list(&files);
     let module = tree::write(&dir.name, &files);
-    if module != current {
+    if !tree::is_same(&module, &current) {
         if edit == Edit::Nothing {
             let why = format!(
                 "it is not what `sdo` writes for the files in `{}/`; `sdo routes` does",
