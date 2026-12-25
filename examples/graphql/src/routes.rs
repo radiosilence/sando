@@ -61,5 +61,5 @@ pub fn router() -> ::axum::Router<__root::Context> {
         .page::<authors::slug::Author>()  // GET  /authors/{slug}
         .page::<books::slug::Book>()      // GET  /books/{slug}
         .page::<search::Search>()         // GET  /search
-        .fallback(__root::not_found)
+        .nowhere(__root::not_found)
 }
