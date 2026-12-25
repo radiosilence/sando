@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+### Added
+
+- **A `layer` can take the router's state.** With `&Context` as its second argument it is given it, and `router()` takes it, so a pathless folder such as `_signed-in/` can look a session up for every route in it.
+
 ## 0.7.0
 
 ### Added
