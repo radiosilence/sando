@@ -246,6 +246,10 @@ A Worker has no socket to bind, so its library has a `fetch` handler over the ro
 
 The app reads its assets with `sando::Assets::load(EMBEDDED)` for the last two ([The library](#the-library)), and `binary` fails if the program does not carry them. `worker` only warns, since one whose pages link nothing but `[assets].fixed` files, which Cloudflare serves by the names they have, works without. An app in another language is deployed as it is run: with `SANDO_ADDR`, and with `SANDO_ASSETS` naming a copy of the assets that `sdo serve` published into `target/sando/public/`.
 
+### Inside another site
+
+A site can be at a path of another, as one more router. The other has it as a dependency, which cargo alone compiles, so its build script calls `sando::build::carry()` in place of `configure()`: that publishes `[assets].dir` itself and has `EMBEDDED` carry it, for a site with no `[[steps]]` that make assets. `Assets::under("/shop")` then has `href` lead there, for a router that is nested at `/shop`. `examples/graphql` does both, by its feature `carried` and its function `under`, and [askamastar's site](https://askamastar.radiosilence.dev/bookshop/) has it.
+
 ## Sando.toml
 
 `Sando.toml` is also accepted as `sando.toml`; a directory with both is an error. It is read strictly: an unknown key fails with its path and line. Only `[ext.*]` is free-form, and the app that owns a table reads it strictly itself.

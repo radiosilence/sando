@@ -153,3 +153,34 @@ async fn the_site_outlives_the_api() {
         assert_eq!(status, StatusCode::OK, "{path}");
     }
 }
+
+#[cfg(feature = "carried")]
+#[tokio::test]
+async fn it_works_at_a_path_of_another_site() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let at = listener.local_addr().expect("its address");
+    tokio::spawn(async { axum::serve(listener, graphql_example_api::router()).await });
+    let api = Api::at(format!("http://{at}/graphql")).expect("a client");
+    let site = graphql_example::under("/shop", api).expect("cargo alone builds the assets in");
+    let (status, home) = page(&site, "/shop/").await;
+    assert_eq!(status, StatusCode::OK);
+    let links = ["href=\"/", "src=\"/", "action=\"/"].map(|start| home.split(start).skip(1));
+    let links = links
+        .into_iter()
+        .flatten()
+        .filter_map(|rest| rest.split('"').next());
+    let links: std::collections::BTreeSet<_> = links.collect();
+    assert!(links.contains("shop/books/the-moonstone"), "{links:?}");
+    assert!(
+        links.iter().any(|to| to.starts_with("shop/style.")),
+        "{links:?}"
+    );
+    for to in links {
+        assert!(to.starts_with("shop/"), "{to} is not in the shop");
+        assert_eq!(
+            get(&site, &format!("/{to}")).await.status(),
+            StatusCode::OK,
+            "{to}"
+        );
+    }
+}

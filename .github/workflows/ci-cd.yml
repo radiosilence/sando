@@ -217,6 +217,10 @@ jobs:
       - name: Run tests
         if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
         run: cargo test --workspace --locked
+      # As a site that has another in it compiles that.
+      - name: A site inside another
+        if: ${{ !cancelled() && steps.cache.outcome == 'success' }}
+        run: cargo test -p graphql-example --features carried --locked
       # mise alone: mise-tasks/examples installs each example's tools from its
       # own mise.toml, and the repository's are not needed.
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
