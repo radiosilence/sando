@@ -19,6 +19,11 @@ fixed = ["robots.txt"]
 [build]
 as = "binary"
 
+# The books and the authors are the same for everyone until the next build, so
+# their pages are drawn as it runs, with the API running. The search is not.
+[prerender]
+enabled = true
+
 # The pretend API, for as long as sdo dev runs. A site whose API is somewhere
 # else has no such step.
 [[steps]]

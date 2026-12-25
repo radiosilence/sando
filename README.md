@@ -200,7 +200,7 @@ A site with pages that differ by who asks, or that change, is deployed as a `bin
 `sdo build` runs the app and goes from page to page as above, asking for each with the header `sando-prerender: true`. The app answers `true` in the same header for a page that is the same for everyone until the next build. For any other it says nothing, or why not:
 
 - **[askamastar](https://docs.rs/askamastar/latest/askamastar/reference/index.html#prerendering) answers by itself**, from what it knows of a page. In axum it is a header on the response, `[(sando::manifest::PRERENDER, "true")]`, as in `examples/axum`.
-- **Whatever else says that a page is somebody's leaves it to the app**: a cookie that is set, a `cache-control` of `private` or `no-store`, or a `vary` by more than the encoding. So does any status but 200. The build lists each page that is left, with the reason.
+- **Whatever else says that a page is somebody's leaves it to the app**: a cookie that is set, a `cache-control` of `private` or `no-store`, or a `vary` by more than the encoding and `datastar-request`. A page that answers Datastar with something other than itself is not to say `true`. So does any status but 200. The build lists each page that is left, with the reason.
 - **A page that the app fails to draw**, with a 5xx, fails the build.
 - **`skip`** leaves a page to the app whatever it says.
 

@@ -481,3 +481,41 @@ fn the_sites_package_is_built_whichever_its_workspace_builds_by_default() {
     assert!(output.status.success(), "{}", output.status);
     assert!(site.path().join("dist/site").is_file());
 }
+
+#[test]
+fn a_site_over_an_api_serves_what_was_drawn_ahead_without_it() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/graphql");
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/e2e");
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "--quiet", "--package", "graphql-example-api"])
+        .current_dir(&examples)
+        .env("CARGO_TARGET_DIR", &target)
+        .status()
+        .expect("running cargo");
+    assert!(built.success(), "the pretend API compiles");
+    let api = Command::new(target.join("debug/graphql-example-api"))
+        .spawn()
+        .expect("starting the API");
+    let api = Guard(api);
+    // It answers no GET, and is there once it says so.
+    get("127.0.0.1:4000", "/graphql");
+    let output = sdo_build(&examples);
+    assert!(output.status.success(), "sdo build: {}", output.status);
+    drop(api);
+
+    let addr = free_addr().to_string();
+    let _running = Guard(
+        Command::new(examples.join("dist/graphql-example"))
+            .env_clear()
+            .env("SANDO_ADDR", &addr)
+            .spawn()
+            .expect("starting the binary"),
+    );
+    let home = get(&addr, "/");
+    assert!(home.starts_with("HTTP/1.1 200 OK"), "{home}");
+    assert!(home.contains("askamastar-page: "), "{home}");
+    let book = get(&addr, attribute(&home, "href", "/books/"));
+    assert!(book.starts_with("HTTP/1.1 200 OK"), "{book}");
+    let none = get(&addr, "/books/none");
+    assert!(none.starts_with("HTTP/1.1 503"), "{none}");
+}

@@ -1,0 +1,1 @@
+- **The pages of an askamastar site are drawn ahead.** `sdo build` left every one of them to the app, since they vary by `datastar-request`, which says how a page is asked for and not by whom.
