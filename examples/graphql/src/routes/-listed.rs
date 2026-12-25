@@ -2,14 +2,14 @@
 
 use askamastar::{Address as _, view};
 
-use super::super::authors::slug::Author;
-use super::super::books::slug::Book;
 use crate::api::{Pence, schema};
+use crate::routes::authors::_slug::Author;
+use crate::routes::books::_slug::Book;
 
 /// What a list asks for of each of its books, and how it shows it.
 #[derive(cynic::QueryFragment)]
 #[cynic(graphql_type = "Book")]
-#[view("__root/_listed.html")]
+#[view("-listed.html")]
 pub struct Listed {
     slug: String,
     title: String,

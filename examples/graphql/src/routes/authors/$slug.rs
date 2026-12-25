@@ -1,17 +1,13 @@
 //! `/authors/{slug}`, an author and their books.
 
-use askamastar::{Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::super::__root::{Layout, Listed};
 use crate::Shop;
 use crate::api::schema;
-
-pub fn router() -> Router<Shop> {
-    Router::new().page::<Author>()
-}
+use crate::routes::__root::Layout;
+use crate::routes::_listed::Listed;
 
 #[get("/authors/{slug}")]
 pub struct Author {
@@ -38,7 +34,7 @@ struct Shown {
     books: Vec<Listed>,
 }
 
-#[view("authors/slug/page.html")]
+#[view("authors/$slug/page.html")]
 pub struct AuthorView {
     layout: Layout,
     author: Shown,

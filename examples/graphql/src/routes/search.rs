@@ -1,17 +1,13 @@
 //! `/search`, the books that have a text in their title or their author's name.
 
-use askamastar::{Address as _, Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Address as _, Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::__root::{Layout, Listed};
 use crate::Shop;
 use crate::api::schema;
-
-pub fn router() -> Router<Shop> {
-    Router::new().page::<Search>()
-}
+use crate::routes::__root::Layout;
+use crate::routes::_listed::Listed;
 
 #[get("/search")]
 pub struct Search {
@@ -25,7 +21,7 @@ struct Variables<'a> {
 
 #[derive(cynic::QueryFragment)]
 #[cynic(graphql_type = "Query", variables = "Variables")]
-struct Found {
+struct Matching {
     #[arguments(text: $text)]
     search: Vec<Listed>,
 }
@@ -34,8 +30,16 @@ struct Found {
 pub struct SearchView {
     layout: Layout,
     at: Search,
-    /// None until something is searched for.
-    books: Option<Vec<Listed>>,
+    found: Found,
+}
+
+enum Found {
+    /// Nothing is searched for.
+    Unasked,
+    Books(Vec<Listed>),
+    /// The API did not answer. The page is still shown, with what is being typed
+    /// in it, and the next letter asks again.
+    Unanswered,
 }
 
 impl Page for Search {
@@ -43,17 +47,17 @@ impl Page for Search {
     type View = SearchView;
 
     async fn load(&self, shop: &State<Shop>) -> Result<SearchView> {
-        let books = match self.q.trim() {
-            "" => None,
-            text => {
-                let Found { search } = shop.ask(Variables { text }).await?;
-                Some(search)
-            }
+        let found = match self.q.trim() {
+            "" => Found::Unasked,
+            text => match shop.api.ask(Variables { text }).await {
+                Ok(Matching { search }) => Found::Books(search),
+                Err(_) => Found::Unanswered,
+            },
         };
         Ok(SearchView {
             layout: Layout::of(&Self::at(), shop),
             at: self.clone(),
-            books,
+            found,
         })
     }
 }

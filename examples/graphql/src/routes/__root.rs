@@ -1,8 +1,6 @@
 //! What every page has around it, how it asks for what it shows, and what is
 //! shown where there is no page.
 
-mod _listed;
-
 use askamastar::{Address, instead, view};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
@@ -11,12 +9,13 @@ use cynic::QueryBuilder;
 use serde::{Serialize, de::DeserializeOwned};
 use tower::ServiceExt as _;
 
-use super::about::About;
-use super::index::Home;
-use super::search::Search;
+use crate::routes::about::About;
+use crate::routes::index::Home;
+use crate::routes::search::Search;
 use crate::{ORIGIN, Shop};
 
-pub use _listed::Listed;
+/// What a page is loaded from.
+pub type Context = Shop;
 
 /// What `templates/__root/layout.html` is drawn with.
 pub struct Layout {
@@ -67,8 +66,7 @@ impl Shop {
         Variables: Serialize,
     {
         let answer = self.api.ask(variables).await;
-        answer.map_err(|error| {
-            eprintln!("the API: {error:#}");
+        answer.map_err(|_| {
             let view = Instead {
                 layout: Layout::alone(self),
                 title: "Our books cannot be shown",
@@ -91,7 +89,7 @@ impl Shop {
 
 /// What answers for an address that no page has: an asset, or that there is
 /// nothing.
-pub async fn elsewhere(State(shop): State<Shop>, request: Request) -> Response {
+pub async fn not_found(State(shop): State<Shop>, request: Request) -> Response {
     let Ok(asset) = shop.assets.service().oneshot(request).await;
     if asset.status() == StatusCode::NOT_FOUND {
         shop.missing().into_response()

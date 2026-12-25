@@ -1,17 +1,12 @@
 //! `/about`, where the shop is. It asks the API for nothing, so it is there when
 //! that is not.
 
-use askamastar::{Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::__root::Layout;
 use crate::Shop;
-
-pub fn router() -> Router<Shop> {
-    Router::new().page::<About>()
-}
+use crate::routes::__root::Layout;
 
 #[get("/about")]
 pub struct About;

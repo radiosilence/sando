@@ -137,12 +137,17 @@ async fn the_site_outlives_the_api() {
     drop(listener);
     let (site, _published) = over(format!("http://{at}/graphql"));
 
-    for path in ["/", "/books/the-moonstone", "/search?q=moon"] {
+    for path in ["/", "/books/the-moonstone"] {
         let (status, page) = page(&site, path).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         assert!(page.contains("Please try again"), "{path}: {page}");
         assert!(!page.contains(&at.to_string()), "{path}: {page}");
     }
+    let (status, page) = page(&site, "/search?q=moon").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("value=\"moon\""), "{page}");
+    assert!(page.contains("Please try again"), "{page}");
+
     for path in ["/about", "/search", "/healthz"] {
         let (status, _) = page(&site, path).await;
         assert_eq!(status, StatusCode::OK, "{path}");

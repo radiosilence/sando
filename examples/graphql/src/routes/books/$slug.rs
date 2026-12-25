@@ -1,18 +1,13 @@
 //! `/books/{slug}`, one book.
 
-use askamastar::{Address as _, Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Address as _, Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::super::__root::Layout;
-use super::super::authors::slug::Author;
 use crate::Shop;
 use crate::api::{Pence, schema};
-
-pub fn router() -> Router<Shop> {
-    Router::new().page::<Book>()
-}
+use crate::routes::__root::Layout;
+use crate::routes::authors::_slug::Author;
 
 #[get("/books/{slug}")]
 pub struct Book {
@@ -48,7 +43,7 @@ struct By {
     name: String,
 }
 
-#[view("books/slug/page.html")]
+#[view("books/$slug/page.html")]
 pub struct BookView {
     layout: Layout,
     book: Shown,

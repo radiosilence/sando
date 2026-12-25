@@ -1,17 +1,13 @@
 //! `/`, what has come in lately.
 
-use askamastar::{Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::__root::{Layout, Listed};
 use crate::Shop;
 use crate::api::schema;
-
-pub fn router() -> Router<Shop> {
-    Router::new().page::<Home>()
-}
+use crate::routes::__root::Layout;
+use crate::routes::_listed::Listed;
 
 #[get("/")]
 pub struct Home;

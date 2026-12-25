@@ -34,8 +34,18 @@ impl Api {
         Ok(Self { client, url })
     }
 
-    /// Fails if any of the answer is missing, since a page shows all of it.
+    /// Fails if any of the answer is missing, since a page shows all of it, and
+    /// says why where the site runs. Whoever asked for the page is not told.
     pub async fn ask<Answer, Variables>(&self, variables: Variables) -> anyhow::Result<Answer>
+    where
+        Answer: QueryBuilder<Variables> + DeserializeOwned + 'static,
+        Variables: Serialize,
+    {
+        let answer = self.answer(variables).await;
+        answer.inspect_err(|error| eprintln!("the API: {error:#}"))
+    }
+
+    async fn answer<Answer, Variables>(&self, variables: Variables) -> anyhow::Result<Answer>
     where
         Answer: QueryBuilder<Variables> + DeserializeOwned + 'static,
         Variables: Serialize,

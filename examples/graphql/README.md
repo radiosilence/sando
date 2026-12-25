@@ -19,6 +19,8 @@ sdo build    # one binary, dist/graphql-example
 
 A book in a list is one struct, `Listed`, that is both the query and the view. A page that lists books has it in its own query, so what the list shows is asked for wherever the list is.
 
+`sdo dev` starts the pretend API once. A change in `api/` shows when `sdo dev` is started again.
+
 ## Over another API
 
 `API_URL` is where the API is. Replace `schema.graphql` with its schema, which `cynic introspect` downloads, and take the `api` step out of `Sando.toml`. An API at `https://` takes reqwest's `rustls` feature.

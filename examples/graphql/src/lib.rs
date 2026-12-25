@@ -5,7 +5,7 @@
 pub mod api;
 mod routes;
 
-use askamastar::RouterExt as _;
+use askamastar::{DrawError, RouterExt as _};
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
 use axum::middleware::map_response;
@@ -28,6 +28,7 @@ pub fn router(shop: Shop) -> Router {
     routes::router()
         .datastar()
         .route("/healthz", get(|| async { "ok" }))
+        .layer(map_response(explain))
         .layer(map_response(secure))
         .with_state(shop)
 }
@@ -51,6 +52,14 @@ async fn secure(mut response: Response) -> Response {
         response
             .headers_mut()
             .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+/// Says why a page could not be drawn, which whoever asked for it is not told.
+async fn explain(response: Response) -> Response {
+    if let Some(DrawError(error)) = response.extensions().get() {
+        eprintln!("drawing a page: {error}");
     }
     response
 }
