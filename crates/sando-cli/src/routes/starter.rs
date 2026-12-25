@@ -31,8 +31,14 @@ const TAKEN: [&str; 7] = [
 ];
 
 /// Writes the page of `name`, in the directory of routes at `dir`. `around` is
-/// the text of `__root.rs`.
-pub fn write(dir: &Path, name: &Name, around: Option<&str>) -> Starter {
+/// the text of `__root.rs`, and `is_drawn` says whether a page has a template
+/// already, as one does that was moved away and left its template behind.
+pub fn write(
+    dir: &Path,
+    name: &Name,
+    around: Option<&str>,
+    is_drawn: impl Fn(&str) -> bool,
+) -> Starter {
     let package = dir.ancestors().find(|dir| dir.join("Cargo.toml").is_file());
     let templates = package.map(|package| package.join(templates(package)));
     let folder = name.path.trim_end_matches(ENDING);
@@ -63,9 +69,15 @@ pub fn write(dir: &Path, name: &Name, around: Option<&str>) -> Starter {
         }
         None => alone(&name.address),
     };
-    let at = templates.map(|dir| dir.join(folder).join("page.html"));
+    let mut view = format!("{folder}/page.html");
+    let mut nth = 1;
+    while is_drawn(&view) {
+        nth += 1;
+        view = format!("{folder}/page-{nth}.html");
+    }
+    let at = templates.map(|dir| dir.join(&view));
     Starter {
-        page: page(name, folder, &root, drawn.map(|(site, _)| site)),
+        page: page(name, &view, &root, drawn.map(|(site, _)| site)),
         template: at.filter(|at| !at.exists()).map(|at| (at, template)),
     }
 }
@@ -109,7 +121,7 @@ impl Site {
     }
 }
 
-fn page(name: &Name, folder: &str, root: &str, site: Option<Site>) -> String {
+fn page(name: &Name, template: &str, root: &str, site: Option<Site>) -> String {
     let address = &name.address;
     let page = named(address);
     let view = format!("{page}View");
@@ -131,7 +143,7 @@ use axum::response::Result;
 #[get("{address}")]
 pub struct {page}{fields}
 
-#[view("{folder}/page.html")]
+#[view("{template}")]
 pub struct {view};
 
 impl Page for {page} {{
@@ -171,7 +183,7 @@ use {root}::__root::{{Context, Layout}};
 #[get("{address}")]
 pub struct {page}{fields}
 
-#[view("{folder}/page.html")]
+#[view("{template}")]
 pub struct {view} {{
     layout: Layout,
 }}

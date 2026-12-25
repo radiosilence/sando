@@ -7,6 +7,8 @@
 //! has a folder. A `-` file that has a folder too is put beside its own module
 //! for the same reason.
 //!
+//! The crates it names begin with `::`, since a page can have the name of one.
+//!
 //! rustfmt passes over the text and goes on to the files it names, so a line
 //! has one file or one route.
 
@@ -64,7 +66,7 @@ pub fn write(dir: &str, files: &[File]) -> String {
          #![cfg_attr(rustfmt, rustfmt_skip)]\n\n"
     );
     if files.iter().any(|file| !file.found.routes.is_empty()) {
-        out.push_str("use askamastar::RouterExt as _;\n\n");
+        out.push_str("use ::askamastar::RouterExt as _;\n\n");
     }
     root.modules(&mut out, dir, 0);
 
@@ -76,11 +78,11 @@ pub fn write(dir: &str, files: &[File]) -> String {
         ""
     };
     let layered = has(|file| file.found.layer);
-    let _ = write!(out, "\npub fn router() -> axum::Router{state} {{\n    ");
+    let _ = write!(out, "\npub fn router() -> ::axum::Router{state} {{\n    ");
     if layered {
         out.push_str("__root::layer(");
     }
-    out.push_str("axum::Router::new()\n");
+    out.push_str("::axum::Router::new()\n");
     let mut entries = Vec::new();
     root.entries("", &mut entries);
     let mut lines = Vec::new();
@@ -218,7 +220,7 @@ fn list<'a>(entries: &[Entry<'a>], depth: usize, lines: &mut Vec<Line<'a>>) {
     }
     for entry in entries {
         if let Entry::Layer { module, entries } = entry {
-            let open = format!("{indent}.merge({module}layer(axum::Router::new()");
+            let open = format!("{indent}.merge({module}layer(::axum::Router::new()");
             lines.push((open, None));
             list(entries, depth + 1, lines);
             lines.push((format!("{indent}))"), None));

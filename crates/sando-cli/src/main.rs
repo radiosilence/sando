@@ -211,7 +211,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 found.push(done);
             }
             for dir in &dirs {
-                found.push(run_routes(dir, edit)?);
+                // `.` has no name, and what is around a directory is looked for above it.
+                let dir = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+                found.push(run_routes(&dir, edit)?);
             }
             print(|out| found.iter().try_for_each(|done| list(out, &done.routes)))
         }
@@ -249,11 +251,16 @@ fn find_routes(project: &Project, edit: Edit) -> anyhow::Result<Option<routes::D
 }
 
 fn run_routes(dir: &Path, edit: Edit) -> anyhow::Result<routes::Done> {
-    let done = routes::run(dir, edit)?;
-    done.warnings.iter().for_each(status::warn);
-    for (path, _) in &done.written {
+    let done = routes::run(dir, edit);
+    let written = match &done {
+        Ok(done) => &done.written,
+        Err(problems) => &problems.written,
+    };
+    for (path, _) in written {
         status::say("Wrote", routes::shown(path));
     }
+    let done = done?;
+    done.warnings.iter().for_each(status::warn);
     Ok(done)
 }
 

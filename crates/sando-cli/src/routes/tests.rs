@@ -103,7 +103,7 @@ fn a_module_has_every_file_and_a_router_every_route() {
     let expected = r#"//! Written by `sdo` from the files in `routes/`. What is changed here is lost.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 
-use askamastar::RouterExt as _;
+use ::askamastar::RouterExt as _;
 
 #[path = "routes"] pub mod __root {
     #[path = "__root.rs"] mod __file; pub use __file::*;
@@ -136,8 +136,8 @@ use askamastar::RouterExt as _;
     #[path = "(shop)"] pub mod basket { #[path = "basket.rs"] mod __file; pub use __file::*; }
 }
 
-pub fn router() -> axum::Router<__root::Context> {
-    __root::layer(axum::Router::new()
+pub fn router() -> ::axum::Router<__root::Context> {
+    __root::layer(::axum::Router::new()
         .page::<index::Home>()                                        // GET  /
         .page::<_404::NotFound>()                                     // GET  /404
         .page::<about::About>()                                       // GET  /about
@@ -146,11 +146,11 @@ pub fn router() -> axum::Router<__root::Context> {
         .page::<books::slug::Book>()                                  // GET  /books/{slug}
         .page::<books::slug::edit::Edit>()                            // GET  /books/{slug}/edit
         .handle(__root::_actions::signout)                            // POST /sign-out
-        .merge(_signed_in::layer(axum::Router::new()
+        .merge(_signed_in::layer(::axum::Router::new()
             .page::<_signed_in::library::Library>()                   // GET  /library
             .handle(_signed_in::library::scan)                        // POST /library/scan
             .handle(_signed_in::library::_actions::drop)              // POST /library/{id}/drop
-            .merge(_signed_in::library::_actions::apply::layer(axum::Router::new()
+            .merge(_signed_in::library::_actions::apply::layer(::axum::Router::new()
                 .handle(_signed_in::library::_actions::apply::apply)  // POST /library/apply
             ))
         ))
@@ -355,6 +355,16 @@ fn what_cannot_be_a_router_says_why() {
             "nothing in this file answers for `Cover`",
         ),
         ("$.rs", String::new(), "none is a `$` alone"),
+        (
+            "__root.rs",
+            "pub type Context = App;\nasync fn not_found() {}".to_owned(),
+            "`not_found` has to be `pub`",
+        ),
+        (
+            "books/-actions.rs",
+            action("/books/{id}", "Rate"),
+            "`/books/{id}` is `/books/{slug}` in",
+        ),
     ] {
         let site = everything();
         site.write(path, &text);
@@ -375,4 +385,72 @@ fn the_sites_of_sdo_new_have_the_module_of_their_files() {
         let done = run(&dir, Edit::Nothing).unwrap_or_else(|problems| panic!("{problems}"));
         assert_eq!(done.warnings, [""; 0], "{example}");
     }
+}
+
+#[test]
+fn a_second_page_is_told_of_and_not_moved() {
+    let site = everything();
+    let two = page("/about", "About", &page("/help", "Help", ""));
+    site.write("about.rs", &two);
+    let said = site.wrong();
+    assert!(said.contains("is a second page"), "{said}");
+    assert_eq!(site.read("about.rs"), two);
+}
+
+#[test]
+fn a_handler_that_is_where_its_page_moves_stays_there() {
+    let site = everything();
+    site.write(
+        "about.rs",
+        &page("/", "About", &action("/about/send", "Send")),
+    );
+    site.run(Edit::Files).expect("nothing is wrong");
+    let about = site.read("about.rs");
+    assert!(about.contains("get(\"/about\")"), "{about}");
+    assert!(about.contains("post(\"/about/send\")"), "{about}");
+}
+
+#[test]
+fn a_folder_can_follow_its_page_later() {
+    let site = everything();
+    site.write("about/-actions.rs", &action("/about/send", "Send"));
+    site.run(Edit::Files).expect("nothing is wrong");
+    site.rename("about.rs", "who.rs");
+    site.run(Edit::Files).expect("the folder is as it was");
+    site.rename("about/-actions.rs", "who/-actions.rs");
+    site.run(Edit::Files).expect("its routes follow");
+    let actions = site.read("who/-actions.rs");
+    assert!(actions.contains("post(\"/who/send\")"), "{actions}");
+}
+
+#[test]
+fn a_page_does_not_start_with_the_template_of_one_that_moved_away() {
+    let site = everything();
+    let draws = "#[view(\"about/page.html\")]\npub struct AboutView;";
+    site.write("about.rs", &page("/about", "About", draws));
+    site.write("../../templates/about/page.html", "the first");
+    site.run(Edit::Files).expect("nothing is wrong");
+    site.rename("about.rs", "team.rs");
+    site.write("contact.rs", "");
+    site.write("../../templates/contact/page.html", "written first");
+    site.run(Edit::Files).expect("nothing is wrong");
+    site.write("about.rs", "");
+    site.run(Edit::Files).expect("nothing is wrong");
+    assert!(
+        site.read("about.rs")
+            .contains("view(\"about/page-2.html\")")
+    );
+    assert_eq!(site.read("../../templates/about/page.html"), "the first");
+    let contact = site.read("contact.rs");
+    assert!(contact.contains("view(\"contact/page.html\")"), "{contact}");
+}
+
+#[test]
+fn what_was_written_before_a_problem_is_told_of() {
+    let site = everything();
+    site.write("contact.rs", "");
+    site.write("about/-actions.rs", &action("/elsewhere", "Send"));
+    let problems = site.run(Edit::Files).expect_err("it is wrong");
+    let written: Vec<_> = problems.written.iter().map(|(path, _)| path).collect();
+    assert_eq!(written.len(), 2, "the page and its template: {written:?}");
 }
