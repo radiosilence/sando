@@ -15,4 +15,6 @@ catalogues = "locales/{locale}/messages.po"
 locales = ["en-GB", "de-DE", "ar-EG"]
 
 [prerender]
+# As a binary or a Worker too, for the pages that main.rs says are alike for everyone.
+enabled = true
 entries = ["/{locale}/", "/robots.txt"]

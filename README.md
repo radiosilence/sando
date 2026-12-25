@@ -193,6 +193,25 @@ As `pages`, which it does unless told otherwise, `sdo build` crawls the running 
 
 sandō cannot list an app's routes, so it cannot fail on a route nothing links. A site that wants that guarantee lists its routes as entries (`/{locale}/cv`).
 
+### Some of the pages
+
+A site with pages that differ by who asks, or that change, is deployed as a `binary` or a `worker`, which draws each page as it is asked for. `[prerender] enabled = true` has the build draw the others ahead: they are then there sooner, and also while what the app reads from is not.
+
+`sdo build` runs the app and goes from page to page as above, asking for each with the header `sando-prerender: true`. The app answers `true` in the same header for a page that is the same for everyone until the next build. For any other it says nothing, or why not:
+
+- **[askamastar](https://docs.rs/askamastar/latest/askamastar/reference/index.html#prerendering) answers by itself**, from what it knows of a page. In axum it is a header on the response, `[(sando::manifest::PRERENDER, "true")]`, as in `examples/axum`.
+- **Whatever else says that a page is somebody's leaves it to the app**: a cookie that is set, a `cache-control` of `private` or `no-store`, or a `vary` by more than the encoding. So does any status but 200. The build lists each page that is left, with the reason.
+- **A page that the app fails to draw**, with a 5xx, fails the build.
+- **`skip`** leaves a page to the app whatever it says.
+
+A binary carries its pages, and serves them by a layer, which goes around the rest of the app and does nothing in any other build:
+
+```rust
+let app = router.layer(sando::prerendered(PRERENDERED));
+```
+
+The build fails without it. It also has to be able to run the binary, so one for another system or processor is built there. The page is answered with the headers that the app gave it, and an address with a search goes to the app. A Worker needs no layer: its pages go to `dist/` with the assets, for Cloudflare to serve before the Worker is asked, whatever the search. The app that is run for them is the package's binary, which `sdo dev` runs.
+
 ## Deploying
 
 `[build].as` in `Sando.toml` says what the site is deployed as, and `sdo build` makes that.
@@ -262,6 +281,7 @@ place = "Maldives"
 as = "pages"                     # what `sdo build` makes; or "binary" or "worker"
 
 [prerender]
+enabled = true                   # draw what is alike for everyone ahead, in a binary or a worker
 entries = ["/{locale}/", "/robots.txt"]
 skip = ["/stub/"]                # links the crawl does not follow
 not_found = "/{locale}/404"      # answers 404; its page is written as 404.html
@@ -319,7 +339,7 @@ fn main() {
 `src/main.rs` then has the configuration as constants:
 
 ```rust
-sando::include_config!(); // ORIGIN, SOURCE, LOCALES, FUZZY, ENTRIES, EMBEDDED
+sando::include_config!(); // ORIGIN, SOURCE, LOCALES, FUZZY, ENTRIES, EMBEDDED, PRERENDERED
 
 for locale in LOCALES {
     router = router.route(&locale.url("/"), get(/* … */));

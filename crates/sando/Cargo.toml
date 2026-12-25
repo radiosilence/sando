@@ -17,8 +17,9 @@ listener = ["dep:tokio", "dep:listenfd"]
 # for sdo and build scripts.
 config = ["dep:serde", "dep:toml", "dep:serde_path_to_error", "dep:icu_locale", "dep:writeable"]
 # `sando::Assets`, for the app at run time: asset URLs for templates, and a
-# tower service serving the published directory.
-assets = ["dep:serde_json", "dep:bytes", "dep:http", "dep:http-body-util", "dep:percent-encoding", "dep:tokio", "dep:tower-http", "dep:tower-service"]
+# tower service serving the published directory. And `sando::prerendered()`, a
+# layer serving the pages that were built into the program.
+assets = ["dep:serde_json", "dep:bytes", "dep:http", "dep:http-body-util", "dep:percent-encoding", "dep:tokio", "dep:tower-http", "dep:tower-layer", "dep:tower-service"]
 # Hashing assets and rewriting the references between them, for sdo.
 pipeline = ["dep:serde_json", "dep:sha2"]
 # `sando::build::configure()`, for an app's build script: config, plus the
@@ -31,6 +32,7 @@ http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+tower-layer = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
 icu_locale = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

@@ -58,7 +58,7 @@ struct Target {
 pub fn build(project: &Project) -> anyhow::Result<Program> {
     match &project.launch {
         Launch::Cargo { package, bin, args } => {
-            let binary = cargo_build(&project.root, package, bin.as_deref(), None)?;
+            let binary = cargo_build(&project.root, package, bin.as_deref(), &[])?;
             Ok(Program::Binary(binary, args.clone()))
         }
         Launch::Command { command, build } => {
@@ -85,12 +85,13 @@ fn cargo() -> Command {
 
 /// `cargo build --release` for the package, reading the binary's path from
 /// cargo's messages rather than guessing at the target directory. The binary
-/// carries the assets published in `embed`.
+/// carries what is in the directories `embed` names, each by the variable that
+/// tells its build script.
 pub fn cargo_build(
     root: &Path,
     package: &str,
     bin: Option<&str>,
-    embed: Option<&Path>,
+    embed: &[(&str, &Path)],
 ) -> anyhow::Result<PathBuf> {
     // By its id: something it depends on can have the same name.
     let id = find_package(root, package)?.id;
@@ -108,9 +109,7 @@ pub fn cargo_build(
     if let Some(bin) = bin {
         command.args(["--bin", bin]);
     }
-    if let Some(published) = embed {
-        command.env(sando::manifest::EMBED, published);
-    }
+    command.envs(embed.iter().copied());
     let mut child = command.spawn().context("starting cargo")?;
     let stdout = child.stdout.take().context("cargo's stdout")?;
 

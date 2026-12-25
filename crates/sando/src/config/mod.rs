@@ -217,6 +217,11 @@ impl BuildAs {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prerender {
+    /// Whether a binary or a Worker comes with the pages that are the same for
+    /// everyone until the next build, which the app says of each. The rest is
+    /// left to the app. As `pages`, every page is written whatever this says.
+    #[serde(default)]
+    pub enabled: bool,
     /// Paths the crawl starts from besides `/`, with `{locale}` expanded over
     /// `[i18n].locales`.
     #[serde(default)]

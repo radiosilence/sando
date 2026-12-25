@@ -67,7 +67,7 @@ pub struct Summary {
 
 /// What a response is, by its `Content-Type`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Page,
     Css,
     Json,
@@ -75,7 +75,7 @@ enum Kind {
 }
 
 impl Kind {
-    fn of(content_type: &str) -> Self {
+    pub fn of(content_type: &str) -> Self {
         let essence = content_type
             .split(';')
             .next()
@@ -99,13 +99,7 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
     let origin = project.config.site.origin.as_deref();
     let skip = &project.config.prerender.skip;
 
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .user_agent(concat!("sdo/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
+    let agent = agent();
 
     let mut queue = VecDeque::new();
     // Each path's key to what first linked it, for the failure's message.
@@ -126,9 +120,8 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
     let mut pages = 0;
     let mut broken = Vec::new();
     while let Some(path) = queue.pop_front() {
-        let url = format!("http://{addr}{}", utf8_percent_encode(&path, UNSAFE));
         let mut response = agent
-            .get(&url)
+            .get(url(addr, &path))
             .call()
             .with_context(|| format!("fetching {path}"))?;
         let status = response.status();
@@ -154,12 +147,7 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or_default(),
         );
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(u64::MAX)
-            .read_to_vec()
-            .with_context(|| format!("reading {path}"))?;
+        let body = body(&mut response).with_context(|| format!("reading {path}"))?;
 
         let text = std::str::from_utf8(&body).unwrap_or_default();
         for link in links(kind, text) {
@@ -227,8 +215,29 @@ pub fn crawl(addr: SocketAddr, project: &Project, dist: &Path) -> anyhow::Result
     })
 }
 
+/// What asks the app: it is told of every status, and follows nothing itself.
+pub fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(REQUEST_TIMEOUT))
+        .user_agent(concat!("sdo/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+pub fn url(addr: SocketAddr, path: &str) -> String {
+    format!("http://{addr}{}", utf8_percent_encode(path, UNSAFE))
+}
+
+/// The whole body, however long.
+pub fn body(response: &mut ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, ureq::Error> {
+    let body = response.body_mut().with_config();
+    body.limit(u64::MAX).read_to_vec()
+}
+
 /// The links in a response of `kind`, as written.
-fn links(kind: Kind, text: &str) -> Vec<String> {
+pub fn links(kind: Kind, text: &str) -> Vec<String> {
     match kind {
         Kind::Page => html_links(text),
         Kind::Css => css_references(text)
@@ -402,7 +411,7 @@ fn json_links(json: &str) -> Vec<String> {
 
 /// The app's own path a link written in the response at `base` names, or
 /// `None` for a link elsewhere: another host, another scheme, a fragment.
-fn internal(link: &str, base: &str, origin: Option<&str>) -> Option<String> {
+pub fn internal(link: &str, base: &str, origin: Option<&str>) -> Option<String> {
     let link = link.trim();
     let link = match origin.and_then(|o| link.strip_prefix(o)) {
         Some("") => "/",
@@ -483,7 +492,7 @@ pub fn without_html(path: &str) -> Option<String> {
 }
 
 /// Whether a path names an HTML file, as `/privacy.html` does.
-fn names_html(path: &str) -> bool {
+pub fn names_html(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
