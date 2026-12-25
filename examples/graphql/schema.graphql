@@ -1,0 +1,61 @@
+type Author {
+	"""
+	What they go by in an address.
+	"""
+	slug: String!
+	name: String!
+	about: String!
+	"""
+	Those of their books that the shop has.
+	"""
+	books: [Book!]!
+}
+
+type Book {
+	"""
+	What it goes by in an address.
+	"""
+	slug: String!
+	title: String!
+	"""
+	When it was first published.
+	"""
+	year: Int!
+	"""
+	In pence.
+	"""
+	price: Int!
+	about: String!
+	author: Author!
+}
+
+type Query {
+	"""
+	The books, the one that came in last first.
+	"""
+	books(
+		"""
+		How many at most.
+		"""
+		first: Int!
+	): [Book!]!
+	book(slug: String!): Book
+	author(slug: String!): Author
+	"""
+	The books that have a text in their title or their author's name,
+	whatever its case.
+	"""
+	search(text: String!): [Book!]!
+}
+
+"""
+Directs the executor to include this field or fragment only when the `if` argument is true.
+"""
+directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Directs the executor to skip this field or fragment when the `if` argument is true.
+"""
+directive @skip(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+schema {
+	query: Query
+}

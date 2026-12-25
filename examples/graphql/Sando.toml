@@ -1,0 +1,22 @@
+[site]
+# Where the site is served, for the addresses that leave it.
+origin = "https://example.com"
+
+[app]
+package = "graphql-example"
+bin = "graphql-example"
+ready = "/healthz"
+
+[assets]
+dir = "assets"
+# Asked for by name, so published without a hash.
+fixed = ["robots.txt"]
+
+[build]
+as = "binary"
+
+# The pretend API, for as long as sdo dev runs. A site whose API is somewhere
+# else has no such step.
+[[steps]]
+name = "api"
+watch = "cargo run --quiet --package graphql-example-api"

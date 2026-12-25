@@ -1,0 +1,33 @@
+[package]
+name = "graphql-example"
+description = "A bookshop's website, whose content comes from a GraphQL API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+askamastar.workspace = true
+axum.workspace = true
+cynic = { version = "3.14", features = ["http-reqwest"] }
+# Without TLS, since the pretend API is on this machine. An API that is
+# somewhere else takes the "rustls" feature.
+reqwest = { version = "0.13", default-features = false }
+sando = { workspace = true, features = ["listener", "assets"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
+tower = { workspace = true, features = ["util"] }
+
+[dev-dependencies]
+graphql-example-api = { path = "api" }
+sando = { workspace = true, features = ["pipeline"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net"] }
+
+[build-dependencies]
+cynic-codegen = { version = "3.14", default-features = false }
+sando = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true

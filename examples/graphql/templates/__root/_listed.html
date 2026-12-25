@@ -1,0 +1,5 @@
+<li>
+  <a{{ Book::at(&slug).link() }}>{{ title }}</a>
+  <span><a{{ Author::at(&author.slug).link() }}>{{ author.name }}</a>, {{ year }}</span>
+  <span>{{ price }}</span>
+</li>

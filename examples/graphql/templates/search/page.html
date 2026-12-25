@@ -1,0 +1,16 @@
+{% extends "__root/layout.html" %}
+{% block title %}Search{% endblock %}
+{% block main %}
+  <h1>Search</h1>
+  <form{{ at.live_form() }}>
+    <input type="search" name="{{ Search::Q }}" value="{{ at.q }}" aria-label="Title or author">
+    <button>Search</button>
+  </form>
+  {% if let Some(books) = books %}
+    {% if books.is_empty() %}
+      <p>No title or author has “{{ at.q }}” in it.</p>
+    {% else %}
+      <ul class="books">{% for book in books %}{{ book }}{% endfor %}</ul>
+    {% endif %}
+  {% endif %}
+{% endblock %}

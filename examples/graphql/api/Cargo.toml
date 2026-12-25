@@ -1,0 +1,16 @@
+[package]
+name = "graphql-example-api"
+description = "A pretend API of a bookshop, for the site beside it to ask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+async-graphql = { version = "7.2", default-features = false }
+axum = { workspace = true, features = ["json"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

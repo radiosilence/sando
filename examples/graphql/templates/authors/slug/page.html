@@ -1,0 +1,7 @@
+{% extends "__root/layout.html" %}
+{% block title %}{{ author.name }}{% endblock %}
+{% block main %}
+  <h1>{{ author.name }}</h1>
+  <p>{{ author.about }}</p>
+  <ul class="books">{% for book in author.books %}{{ book }}{% endfor %}</ul>
+{% endblock %}

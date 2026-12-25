@@ -1,0 +1,1 @@
+- **An example of a website over a GraphQL API.** `examples/graphql` is a bookshop whose books come from another service. Each page has what it asks for beside its view, checked against the API's schema as the site compiles.
