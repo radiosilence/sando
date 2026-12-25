@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+### Changed
+
+- **A site of `sdo new` is on askamastar 0.9,** which moves the items of a list that change places and leaves open what somebody opened.
+
+### Internal
+
+- **Only `main` can publish to crates.io.** The publish job runs in a GitHub environment that no other branch may use.
+
 ## 0.11.0
 
 ### Added
