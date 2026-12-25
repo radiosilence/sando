@@ -36,10 +36,13 @@ mimalloc = "0.1.52"
 nix.workspace = true
 notify = "9"
 percent-encoding.workspace = true
+# Where in a file each address is written.
+proc-macro2 = { version = "1", features = ["span-locations"] }
 sando = { workspace = true, features = ["config", "pipeline"] }
 serde = { workspace = true }
 serde_json.workspace = true
 signal-hook.workspace = true
+syn = { version = "3.0.10", default-features = false, features = ["full", "parsing", "printing"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "time", "io-util", "fs"] }
 toml.workspace = true
 toml_edit = { version = "0.25.22", default-features = false, features = ["display", "parse"] }

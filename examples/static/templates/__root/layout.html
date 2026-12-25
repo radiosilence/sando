@@ -14,10 +14,7 @@
     <link rel="stylesheet" href="{{ layout.asset("style.css") }}">
   </head>
   <body class="mx-auto max-w-2xl space-y-8 p-6">
-    <nav class="flex gap-6">
-      <a{{ Home::at().link() }}>{{ __p("Nav", "Home") }}</a>
-      <a{{ About::at().link() }}>{{ __p("Nav", "About") }}</a>
-    </nav>
+    {{ layout.nav }}
     <main class="space-y-4">{% block main %}{% endblock %}</main>
     {% if layout.locales().len() > 1 %}
       <nav class="flex flex-wrap gap-6" aria-label="{{ __("Languages") }}">

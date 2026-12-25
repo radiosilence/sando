@@ -10,10 +10,10 @@ mise run check   # formatting, lints, templates and tests
 
 | | |
 |---|---|
-| `src/routes.rs` | Where everything is: which files `src/routes/` has |
-| `src/routes/__root.rs` | What every page has around it |
+| `src/routes/__root.rs` | What every page has around it, and what a page is loaded from |
 | `src/routes/index.rs` | The page at `/`: its address, and what it loads |
-| `src/routes/index/_actions.rs` | What its forms do |
+| `src/routes/index/-actions.rs` | What its forms do |
+| `src/routes.rs` | The router, which `sdo` writes from those files |
 <!-- sdo-new: memory -->
 | `src/items.rs` | Where the list is kept, and who is told when it changes. In memory, so it begins again when the app does |
 <!-- sdo-new: end -->
@@ -40,7 +40,11 @@ mise run check   # formatting, lints, templates and tests
 
 ## Adding a page
 
-A file in `src/routes/` is named for the address of its page, in [TanStack Router's way](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files): `items/id.rs` is `/items/{id}`. It has the address, what the page loads, what is done there and a `router` that lists them, as `index.rs` does. `src/routes.rs` names the file and merges its router. A name that begins with `_` is in no address, and holds what a page is made of.
+A file in `src/routes/` is named for the address of its page, in [TanStack Router's names](https://docs.rs/askamastar/latest/askamastar/reference/index.html#files): `about.rs` is `/about`, and `items/$id.rs` is `/items/{id}`. Make an empty one while `mise run dev` runs, and `sdo` fills it in with a page and a template to start from. It writes the router whenever a file there is added, moved or removed.
+
+A file whose name begins with `-` is in no address. It holds more of the page that it is beside, as `index/-actions.rs` does. In a page and in the files beside it `super` is that page's module, and anything else is named from `crate::routes`.
+
+`sdo routes` writes the router without a server running, and lists every address with the file that it is in.
 <!-- sdo-new: koan -->
 
 ## The kōan web kit

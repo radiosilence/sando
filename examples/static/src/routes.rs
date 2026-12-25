@@ -1,19 +1,16 @@
-//! Where everything is. A file is named for the address of its page: `index.rs`
-//! is `/`, `about.rs` is `/about`, and `posts/slug.rs` would be `/posts/{slug}`.
-//! `__root.rs` is what every page has around it.
+//! Written by `sdo` from the files in `routes/`. What is changed here is lost.
+#![cfg_attr(rustfmt, rustfmt_skip)]
 
-mod _404;
-mod __root;
-mod about;
-mod index;
+use askamastar::RouterExt as _;
 
-use axum::Router;
+#[path = "routes"] pub mod __root { #[path = "__root.rs"] mod __file; pub use __file::*; }
+#[path = "routes"] pub mod _404 { #[path = "404.rs"] mod __file; pub use __file::*; }
+#[path = "routes"] pub mod about { #[path = "about.rs"] mod __file; pub use __file::*; }
+#[path = "routes"] pub mod index { #[path = "index.rs"] mod __file; pub use __file::*; }
 
-use crate::Site;
-
-pub fn router() -> Router<Site> {
-    Router::new()
-        .merge(index::router())
-        .merge(about::router())
-        .merge(_404::router())
+pub fn router() -> axum::Router<__root::Context> {
+    axum::Router::new()
+        .page::<index::Home>()     // GET  /
+        .page::<_404::NotFound>()  // GET  /404
+        .page::<about::About>()    // GET  /about
 }

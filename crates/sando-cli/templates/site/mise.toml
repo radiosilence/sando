@@ -50,8 +50,9 @@ description = "Format the code and the templates"
 run = ["cargo fmt", "askama-analyzer fmt templates"]
 
 [tasks.check]
-description = "Formatting, lints, the templates and the tests"
+description = "Sando.toml, the formatting, lints, the templates and the tests"
 run = [
+    "sdo check",
     "cargo fmt --check",
     "askama-analyzer fmt --check templates",
     "askama-analyzer check",

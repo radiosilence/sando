@@ -4,6 +4,9 @@ use std::fmt::Display;
 
 use crate::{App, ORIGIN};
 
+/// What a page is loaded from.
+pub type Context = App;
+
 /// What `templates/__root/layout.html` is drawn with.
 pub struct Layout {
     pub canonical: String,

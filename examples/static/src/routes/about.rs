@@ -1,18 +1,12 @@
 //! `/about`.
 
 use askama_gettext::{Translate, Translator};
-use askamastar::{Address as _, Page, RouterExt as _, get, view};
-use axum::Router;
+use askamastar::{Page, get, view};
 use axum::extract::State;
 use axum::response::Result;
 
-use super::__root::Layout;
-use super::index::Home;
 use crate::Site;
-
-pub fn router() -> Router<Site> {
-    Router::new().page::<About>()
-}
+use crate::routes::__root::Layout;
 
 #[get("/about")]
 pub struct About;

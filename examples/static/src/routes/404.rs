@@ -2,26 +2,19 @@
 //! writes it as `404.html`, the name that a static host looks for.
 
 use askama_gettext::{Translate, Translator};
-use askamastar::{Address as _, Page, RouterExt as _, get, instead, view};
-use axum::Router;
+use askamastar::{Page, get, instead, view};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Result;
 
-use super::__root::Layout;
-use super::about::About;
-use super::index::Home;
 use crate::Site;
-
-pub fn router() -> Router<Site> {
-    Router::new().page::<NotFound>()
-}
+use crate::routes::__root::Layout;
 
 #[get("/404")]
-struct NotFound;
+pub struct NotFound;
 
-#[view("_404/page.html")]
-struct NotFoundView {
+#[view("404/page.html")]
+pub struct NotFoundView {
     layout: Layout,
 }
 

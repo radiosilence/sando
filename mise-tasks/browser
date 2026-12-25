@@ -180,14 +180,14 @@ async function check() {
   await shows("a tick in the rebuilt app", says("1 of"));
   await untouched("a live update from the rebuilt app");
 
-  edit("src/routes/index/_actions.rs", "app.items.remove(id)", "app.items.remove(id");
+  edit("src/routes/index/-actions.rs", "app.items.remove(id)", "app.items.remove(id");
   await shows("the build's error", failure, 180_000);
   await follow(1);
   await shows("the page a link leads to", `location.search === "?left=true" && ${says("1 of")}`);
   if (!(await run(failure))) throw new Error("following a link removed the build's error");
   await untouched("following a link while the build fails");
 
-  edit("src/routes/index/_actions.rs", "app.items.remove(id", "app.items.remove(id)");
+  edit("src/routes/index/-actions.rs", "app.items.remove(id", "app.items.remove(id)");
   await shows("the error gone", `!${failure} && ${says("0 of")}`, 180_000);
   await untouched("the build's repair");
 }
