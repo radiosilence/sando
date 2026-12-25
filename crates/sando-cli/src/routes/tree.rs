@@ -66,7 +66,10 @@ pub fn write(dir: &str, files: &[File]) -> String {
     }
     let mut out =
         format!("{WRITTEN} from the files in `{dir}/`. What is changed here is lost.\n\n");
-    if files.iter().any(|file| !file.found.routes.is_empty()) {
+    if files
+        .iter()
+        .any(|file| !file.found.routes.is_empty() || file.found.not_found)
+    {
         out.push_str("use ::askamastar::RouterExt as _;\n\n");
     }
     root.modules(&mut out, dir, 0);
@@ -114,7 +117,7 @@ pub fn write(dir: &str, files: &[File]) -> String {
         };
     }
     if has(|file| file.found.not_found) {
-        out.push_str("        .fallback(__root::not_found)\n");
+        out.push_str("        .nowhere(__root::not_found)\n");
     }
     out.push_str(match (layered, of_root) {
         (true, true) => "    , state)\n}\n",

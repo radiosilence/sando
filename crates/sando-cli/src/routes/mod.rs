@@ -392,6 +392,27 @@ impl<'a> Directory<'a> {
                     .to_owned();
                 wrong(file, Some(line), why);
             }
+            for route in &file.found.routes {
+                let Some((before, _)) = route.address.split_once("/{*") else {
+                    continue;
+                };
+                let below = format!("{}/{{}}", shape(before));
+                let other = files
+                    .iter()
+                    .flat_map(|file| file.found.routes.iter().map(move |other| (file, other)))
+                    .find(|(_, other)| {
+                        other.address != route.address
+                            && under(&shape(&other.address), &below).is_some()
+                    });
+                if let Some((other_file, other)) = other {
+                    let why = format!(
+                        "`{}` is all that is left of an address after `{before}`, and `{}` in `{}` \
+                         has a parameter there. axum cannot have both",
+                        route.address, other.address, other_file.name.path
+                    );
+                    wrong(file, Some(route.line), why);
+                }
+            }
             if let (Kind::Root, Some(line)) = (file.name.kind, file.found.hidden_not_found) {
                 let why = "`not_found` has to be `pub`, for the router to name it".to_owned();
                 wrong(file, Some(line), why);
