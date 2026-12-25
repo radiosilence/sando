@@ -8,10 +8,12 @@
   </form>
   {% match found %}
     {% when Found::Unasked %}
-    {% when Found::Books(books) if books.is_empty() %}
-      <p>No title or author has “{{ at.q }}” in it.</p>
     {% when Found::Books(books) %}
-      <ul class="books">{% for book in books %}{{ book }}{% endfor %}</ul>
+      {% if books.is_empty() %}
+        <p>No title or author has “{{ at.q }}” in it.</p>
+      {% else %}
+        <ul class="books">{% for book in books %}{{ book }}{% endfor %}</ul>
+      {% endif %}
     {% when Found::Unanswered %}
       <p>Our books cannot be searched at the moment. Please try again in a few minutes.</p>
   {% endmatch %}

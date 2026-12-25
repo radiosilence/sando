@@ -7,7 +7,7 @@ use axum::response::Result;
 use crate::Shop;
 use crate::api::{Pence, schema};
 use crate::routes::__root::Layout;
-use crate::routes::authors::_slug::Author;
+use crate::routes::authors::slug::Author;
 
 #[get("/books/{slug}")]
 pub struct Book {

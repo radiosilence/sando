@@ -1,28 +1,26 @@
-//! Where everything is. A file is named for the address of its page: `index.rs`
-//! is `/`, and `books/slug.rs` is `/books/{slug}`. A name that begins with `_` is
-//! in no address, and `__root.rs` is what every page has around it.
+//! Written by `sdo` from the files in `routes/`. What is changed here is lost.
+#![cfg_attr(rustfmt, rustfmt_skip)]
 
-mod __root;
-mod about;
-mod authors {
-    pub mod slug;
+use ::askamastar::RouterExt as _;
+
+#[path = "routes"] pub mod __root { #[path = "__root.rs"] mod __file; pub use __file::*; }
+#[path = "routes/-listed.rs"] pub mod _listed;
+#[path = "routes"] pub mod about { #[path = "about.rs"] mod __file; pub use __file::*; }
+#[path = "routes"] pub mod authors {
+    #[path = "authors"] pub mod slug { #[path = "$slug.rs"] mod __file; pub use __file::*; }
 }
-mod books {
-    pub mod slug;
+#[path = "routes"] pub mod books {
+    #[path = "books"] pub mod slug { #[path = "$slug.rs"] mod __file; pub use __file::*; }
 }
-mod index;
-mod search;
+#[path = "routes"] pub mod index { #[path = "index.rs"] mod __file; pub use __file::*; }
+#[path = "routes"] pub mod search { #[path = "search.rs"] mod __file; pub use __file::*; }
 
-use axum::Router;
-
-use crate::Shop;
-
-pub fn router() -> Router<Shop> {
-    Router::new()
-        .merge(index::router())
-        .merge(books::slug::router())
-        .merge(authors::slug::router())
-        .merge(search::router())
-        .merge(about::router())
-        .fallback(__root::elsewhere)
+pub fn router() -> ::axum::Router<__root::Context> {
+    ::axum::Router::new()
+        .page::<index::Home>()            // GET  /
+        .page::<about::About>()           // GET  /about
+        .page::<authors::slug::Author>()  // GET  /authors/{slug}
+        .page::<books::slug::Book>()      // GET  /books/{slug}
+        .page::<search::Search>()         // GET  /search
+        .fallback(__root::not_found)
 }
