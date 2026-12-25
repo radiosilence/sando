@@ -944,7 +944,7 @@ mod tests {
             );
             assert_eq!(has("mise.toml", "[tasks.image]"), container);
             assert_eq!(has("mise.toml", "--tag ${IMAGE:-site} dist"), container);
-            assert_eq!(has("Cargo.toml", "askamastar = "), askamastar);
+            assert_eq!(has("Cargo.toml", "askamastar = "), askamastar || is_static);
             let redis = site.state == Some(State::Redis);
             assert_eq!(
                 has("compose.yaml", "image: ${IMAGE:-site}"),
@@ -1119,7 +1119,15 @@ as = \"binary\"
     #[test]
     fn a_name_the_site_could_not_have_is_refused() {
         for name in [
-            "", "2go", "my.site", "my site", "Shop", "shop-", "static", "test", "askama",
+            "",
+            "2go",
+            "my.site",
+            "my site",
+            "Shop",
+            "shop-",
+            "static",
+            "test",
+            "askamastar",
         ] {
             assert!(package(name, Template::Static).is_err(), "{name:?}");
         }
