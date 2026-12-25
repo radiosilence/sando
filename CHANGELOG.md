@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+
+- **`$.rs` is the page at every address below its folder.** What is left of the path is in its field `splat`.
+
+### Changed
+
+- **`not_found` answers for a page whose path cannot be read, too.** The router gives it to `nowhere`, which takes askamastar 0.8.
+
 ## 0.10.0
 
 ### Added
