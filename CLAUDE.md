@@ -18,7 +18,7 @@ Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<
 
 ## Releasing
 
-`mise run release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN` and the Apple signing secrets, and fails without them. crates.io is reached by trusted publishing (both crates trust `ci-cd.yml` in this repository), so no registry token is stored.
+`mise run release patch|minor|major` opens the release PR; merging it publishes `sando`, then `sando-cli`, to crates.io, then the GitHub release with `sdo-<target>.tar.gz` for `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` and `aarch64-apple-darwin`. Those asset names are a contract with mise's `github:` backend and cargo-binstall. Tags are never pushed by hand. The release needs `RELEASE_TOKEN` and the Apple signing secrets, and fails without them. crates.io is reached by trusted publishing (both crates trust `ci-cd.yml` in this repository), so no registry token is stored. The crate job runs in the `crates-io` environment, which only `main` may use and which crates.io requires, so no other branch can publish.
 
 ## CI/CD
 
