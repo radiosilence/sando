@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+
+- **The router of an askamastar site is written from its files.** With `[routes]` in `Sando.toml`, a file in `src/routes/` is a page at the address that it is named for, in TanStack Router's names, and `sdo dev`, `sdo build` and the new `sdo routes` write `src/routes.rs` from them. An empty file becomes a page to start from, one that is moved gets the address of its new name, and `sdo check` fails if the router is not what the files say. The sites that `sdo new` writes from `askamastar` and `static` are laid out so. [Routes](https://github.com/radiosilence/sando#routes) has the rest.
+- **An example of a website over a GraphQL API.** `examples/graphql` is a bookshop whose books come from another service. Each page has what it asks for beside its view, checked against the API's schema as the site compiles.
+
+### Changed
+
+- **A site of `sdo new` is on askamastar 0.7,** whose pages say whether a build can draw them ahead.
+- **The `static` template has askamastar's pages.** A site that is written out as files is made as an application is, with typed links and a view for each page, and still sends the browser no script.
+
+### Fixed
+
+- **`_headers` leaves out a header that has no value.** Cloudflare refuses such a line.
+
 ## 0.6.1
 
 ### Added
