@@ -37,9 +37,11 @@ const NOT_THE_PAGES: &[&str] = &[
     "transfer-encoding",
 ];
 
-/// What may tell answers at one address apart here. The first is about how the
-/// answer is sent, which is up to what serves it.
-const VARIES_HARMLESSLY: &[&str] = &["accept-encoding", PRERENDER];
+/// What may tell answers at one address apart here, since none of it is who
+/// asks: how the answer is sent, which is up to what serves it, and whether
+/// Datastar asked. A layer says the second of every answer there is, so it is
+/// the app that knows, and a page is `true` only if Datastar is given the same.
+const VARIES_HARMLESSLY: &[&str] = &["accept-encoding", "datastar-request", PRERENDER];
 
 /// A page as the app drew it.
 pub struct Ahead {
@@ -238,6 +240,7 @@ mod tests {
             ("cache-control", "public, max-age=60"),
             ("cache-control", "no-cache"),
             ("vary", "Accept-Encoding"),
+            ("vary", "datastar-request"),
             ("x-frame-options", "DENY"),
         ] {
             assert_eq!(said(&[TRUE, harmless]), None, "{harmless:?}");

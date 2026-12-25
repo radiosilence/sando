@@ -30,6 +30,7 @@ pub fn router(shop: Shop) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .layer(map_response(explain))
         .layer(map_response(secure))
+        .layer(sando::prerendered(PRERENDERED))
         .with_state(shop)
 }
 
