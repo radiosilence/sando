@@ -9,8 +9,9 @@
 //!
 //! The crates it names begin with `::`, since a page can have the name of one.
 //!
-//! rustfmt passes over the text and goes on to the files it names, so a line
-//! has one file or one route.
+//! rustfmt goes on to the files of a module only if it may format the module,
+//! so that is as rustfmt leaves it: a blank line between modules keeps their
+//! order. Only the router is passed over, where a line has one route.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -61,10 +62,8 @@ pub fn write(dir: &str, files: &[File]) -> String {
     for file in files {
         root.add(file);
     }
-    let mut out = format!(
-        "{WRITTEN} from the files in `{dir}/`. What is changed here is lost.\n\
-         #![cfg_attr(rustfmt, rustfmt_skip)]\n\n"
-    );
+    let mut out =
+        format!("{WRITTEN} from the files in `{dir}/`. What is changed here is lost.\n\n");
     if files.iter().any(|file| !file.found.routes.is_empty()) {
         out.push_str("use ::askamastar::RouterExt as _;\n\n");
     }
@@ -78,7 +77,10 @@ pub fn write(dir: &str, files: &[File]) -> String {
         ""
     };
     let layered = has(|file| file.found.layer);
-    let _ = write!(out, "\npub fn router() -> ::axum::Router{state} {{\n    ");
+    let _ = write!(
+        out,
+        "\n#[rustfmt::skip]\npub fn router() -> ::axum::Router{state} {{\n    "
+    );
     if layered {
         out.push_str("__root::layer(");
     }
@@ -138,32 +140,42 @@ impl<'a> Node<'a> {
         };
         let around = |(name, _): &(&&str, &Node<'_>)| **name == "__root";
         let (first, rest): (Vec<_>, Vec<_>) = self.inner.iter().partition(around);
-        for (name, node) in first.into_iter().chain(rest) {
-            let own = match node.file {
+        for (at, (name, node)) in first.into_iter().chain(rest).enumerate() {
+            if at > 0 {
+                out.push('\n');
+            }
+            let mut line = |depth: usize, text: &str| {
+                let _ = writeln!(out, "{}{text}", "    ".repeat(depth));
+            };
+            let folder = path(node.folder());
+            let has_file = node.file.is_some();
+            match node.file {
                 Some(file) if file.name.kind == Kind::Beside => {
-                    let path = path(&file.name.path);
+                    line(depth, &format!("#[path = \"{}\"]", path(&file.name.path)));
                     if node.inner.is_empty() {
-                        let _ = writeln!(out, "{indent}#[path = \"{path}\"] pub mod {name};");
+                        line(depth, &format!("pub mod {name};"));
                         continue;
                     }
-                    let _ = writeln!(out, "{indent}#[path = \"{path}\"] mod _{name}_rs;");
-                    format!("pub use super::_{name}_rs::*;")
+                    line(depth, &format!("mod _{name}_rs;\n"));
+                    line(depth, &format!("#[path = \"{folder}\"]"));
+                    line(depth, &format!("pub mod {name} {{"));
+                    line(depth + 1, &format!("pub use super::_{name}_rs::*;"));
                 }
                 Some(file) => {
                     let path = below(&file.name.path, node.folder());
-                    format!("#[path = \"{path}\"] mod __file; pub use __file::*;")
+                    line(depth, &format!("#[path = \"{folder}\"]"));
+                    line(depth, &format!("pub mod {name} {{"));
+                    line(depth + 1, &format!("#[path = \"{path}\"]"));
+                    line(depth + 1, "mod __file;");
+                    line(depth + 1, "pub use __file::*;");
                 }
-                None => String::new(),
-            };
-            let folder = path(node.folder());
-            let _ = write!(out, "{indent}#[path = \"{folder}\"] pub mod {name} {{");
-            if node.inner.is_empty() {
-                let _ = writeln!(out, " {own} }}");
-                continue;
+                None => {
+                    line(depth, &format!("#[path = \"{folder}\"]"));
+                    line(depth, &format!("pub mod {name} {{"));
+                }
             }
-            out.push('\n');
-            if !own.is_empty() {
-                let _ = writeln!(out, "{indent}    {own}");
+            if has_file && !node.inner.is_empty() {
+                out.push('\n');
             }
             node.modules(out, "", depth + 1);
             let _ = writeln!(out, "{indent}}}");
@@ -226,6 +238,13 @@ fn list<'a>(entries: &[Entry<'a>], depth: usize, lines: &mut Vec<Line<'a>>) {
             lines.push((format!("{indent}))"), None));
         }
     }
+}
+
+/// Whether two trees say the same. rustfmt may have indented one as the site's
+/// `rustfmt.toml` says.
+pub fn is_same(one: &str, other: &str) -> bool {
+    let text = |tree: &str| -> String { tree.split_whitespace().collect() };
+    text(one) == text(other)
 }
 
 /// The files that a tree names, from the directory of routes.

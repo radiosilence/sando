@@ -101,41 +101,106 @@ fn a_module_has_every_file_and_a_router_every_route() {
     let site = everything();
     let done = site.run(Edit::Files).expect("nothing is wrong");
     let expected = r#"//! Written by `sdo` from the files in `routes/`. What is changed here is lost.
-#![cfg_attr(rustfmt, rustfmt_skip)]
 
 use ::askamastar::RouterExt as _;
 
-#[path = "routes"] pub mod __root {
-    #[path = "__root.rs"] mod __file; pub use __file::*;
-    #[path = "__root/-actions.rs"] pub mod _actions;
+#[path = "routes"]
+pub mod __root {
+    #[path = "__root.rs"]
+    mod __file;
+    pub use __file::*;
+
+    #[path = "__root/-actions.rs"]
+    pub mod _actions;
 }
-#[path = "routes"] pub mod _404 { #[path = "404.rs"] mod __file; pub use __file::*; }
-#[path = "routes/-listed.rs"] pub mod _listed;
-#[path = "routes"] pub mod _signed_in {
-    #[path = "_signed_in.rs"] mod __file; pub use __file::*;
-    #[path = "_signed_in"] pub mod library {
-        #[path = "library.rs"] mod __file; pub use __file::*;
-        #[path = "library/-actions.rs"] mod __actions_rs;
-        #[path = "library"] pub mod _actions {
+
+#[path = "routes"]
+pub mod _404 {
+    #[path = "404.rs"]
+    mod __file;
+    pub use __file::*;
+}
+
+#[path = "routes/-listed.rs"]
+pub mod _listed;
+
+#[path = "routes"]
+pub mod _signed_in {
+    #[path = "_signed_in.rs"]
+    mod __file;
+    pub use __file::*;
+
+    #[path = "_signed_in"]
+    pub mod library {
+        #[path = "library.rs"]
+        mod __file;
+        pub use __file::*;
+
+        #[path = "library/-actions.rs"]
+        mod __actions_rs;
+
+        #[path = "library"]
+        pub mod _actions {
             pub use super::__actions_rs::*;
-            #[path = "-actions/apply.rs"] pub mod apply;
+
+            #[path = "-actions/apply.rs"]
+            pub mod apply;
         }
     }
 }
-#[path = "routes"] pub mod about { #[path = "about.rs"] mod __file; pub use __file::*; }
-#[path = "routes"] pub mod books {
-    #[path = "books"] pub mod index { #[path = "index.rs"] mod __file; pub use __file::*; }
-    #[path = "."] pub mod slug {
-        #[path = "books/$slug.rs"] mod __file; pub use __file::*;
-        #[path = "books/$slug/-by.rs"] pub mod _by;
-        #[path = "."] pub mod edit { #[path = "books.$slug.edit.rs"] mod __file; pub use __file::*; }
-    }
-}
-#[path = "routes"] pub mod index { #[path = "index.rs"] mod __file; pub use __file::*; }
-#[path = "routes"] pub mod shop {
-    #[path = "(shop)"] pub mod basket { #[path = "basket.rs"] mod __file; pub use __file::*; }
+
+#[path = "routes"]
+pub mod about {
+    #[path = "about.rs"]
+    mod __file;
+    pub use __file::*;
 }
 
+#[path = "routes"]
+pub mod books {
+    #[path = "books"]
+    pub mod index {
+        #[path = "index.rs"]
+        mod __file;
+        pub use __file::*;
+    }
+
+    #[path = "."]
+    pub mod slug {
+        #[path = "books/$slug.rs"]
+        mod __file;
+        pub use __file::*;
+
+        #[path = "books/$slug/-by.rs"]
+        pub mod _by;
+
+        #[path = "."]
+        pub mod edit {
+            #[path = "books.$slug.edit.rs"]
+            mod __file;
+            pub use __file::*;
+        }
+    }
+}
+
+#[path = "routes"]
+pub mod index {
+    #[path = "index.rs"]
+    mod __file;
+    pub use __file::*;
+}
+
+#[path = "routes"]
+pub mod shop {
+    #[path = "(shop)"]
+    pub mod basket {
+        #[path = "basket.rs"]
+        mod __file;
+        pub use __file::*;
+    }
+}
+
+#[rustfmt::skip]
 pub fn router() -> ::axum::Router<__root::Context> {
     __root::layer(::axum::Router::new()
         .page::<index::Home>()                                        // GET  /
@@ -172,6 +237,38 @@ pub fn router() -> ::axum::Router<__root::Context> {
 
     let again = site.run(Edit::Files).expect("nothing is wrong");
     assert_eq!(again.written, [], "it is written only when it differs");
+}
+
+/// It goes from the module to the files that the module names, and leaves the
+/// module as it is.
+#[test]
+fn rustfmt_formats_the_pages_and_not_the_module() {
+    let site = everything();
+    site.write("about.rs", "pub   struct About;");
+    site.write("books/$slug/-by.rs", "pub   struct By;");
+    site.write(
+        "_signed_in/library/-actions/apply.rs",
+        "pub   struct Apply;",
+    );
+    let format = |more: &[&str]| {
+        let mut rustfmt = std::process::Command::new("rustfmt");
+        rustfmt.args(["--edition", "2024", "--files-with-diff"]);
+        rustfmt.args(more).arg(site.dir().with_extension("rs"));
+        let output = rustfmt.output().expect("rustfmt is installed");
+        String::from_utf8(output.stdout).expect("paths")
+    };
+    site.run(Edit::Module).expect("nothing is wrong");
+    let written = site.module();
+    let changed = format(&["--check"]);
+    for path in ["about.rs", "$slug/-by.rs", "-actions/apply.rs"] {
+        assert!(changed.contains(path), "{path}: {changed}");
+    }
+    assert!(!changed.contains("routes.rs"), "{changed}");
+
+    format(&["--config", "hard_tabs=true"]);
+    assert_ne!(site.module(), written);
+    let done = site.run(Edit::Nothing);
+    assert!(done.is_ok(), "tabs are no difference");
 }
 
 #[test]
