@@ -143,10 +143,10 @@ async fn the_site_outlives_the_api() {
         assert!(page.contains("Please try again"), "{path}: {page}");
         assert!(!page.contains(&at.to_string()), "{path}: {page}");
     }
-    let (status, page) = page(&site, "/search?q=moon").await;
+    let (status, found) = page(&site, "/search?q=moon").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("value=\"moon\""), "{page}");
-    assert!(page.contains("Please try again"), "{page}");
+    assert!(found.contains("value=\"moon\""), "{found}");
+    assert!(found.contains("Please try again"), "{found}");
 
     for path in ["/about", "/search", "/healthz"] {
         let (status, _) = page(&site, path).await;
