@@ -137,11 +137,11 @@ impl Name {
                 }
             }
         }
-        for at in named..components.len() {
+        for (at, component) in components.iter().enumerate().skip(named) {
             kind = Kind::Beside;
-            let name = identifier(components[at]);
+            let name = identifier(component);
             if !name.chars().any(|c| c.is_ascii_alphanumeric()) {
-                return Err(format!("`{}` is no name for a module", components[at]));
+                return Err(format!("`{component}` is no name for a module"));
             }
             let folder = folder(at);
             module.push(Part { name, folder });
