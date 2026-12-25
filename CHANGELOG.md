@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+### Added
+
+- **A binary or a Worker can carry the pages that are the same for everyone.** With `[prerender] enabled = true`, `sdo build` draws them ahead and leaves the rest to the app, which says of each page whether it can be. A binary serves its own by the layer `sando::prerendered(PRERENDERED)`; a Worker's go to `dist/`, for Cloudflare to serve in front of it.
+
 ## 0.8.0
 
 ### Added
