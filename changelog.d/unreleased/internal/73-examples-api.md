@@ -1,0 +1,1 @@
+- **The examples job runs the API that `examples/graphql` is drawn from.** Its pages are drawn as it is built.
