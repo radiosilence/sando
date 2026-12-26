@@ -371,17 +371,19 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 askamastar, askama_datastar, koan-kit-web, sando and `sdo` are released separately and used together, and a move to a new release of them is nearly always a change of versions alone. `sdo upgrade` makes that change in the whole git repository it is started in, whether or not there is a `Sando.toml`:
 
-- **Each goes to its latest release, breaking ones included,** in every `Cargo.lock`. A requirement in a `Cargo.toml` is changed only where it does not admit that release, and keeps its form: `"0.22"` becomes `"0.31"`. Nothing else in a lockfile moves but what the new releases need.
-- **The version of `sdo` that a mise.toml pins goes with them,** both the tool and the `?ref=v…` of the [tasks](#as-mise-tasks).
+- **Each goes to its latest release, breaking ones included,** in every `Cargo.lock`. A requirement in a `Cargo.toml` is changed only where it does not admit that release, with as many numbers as it had: `"0.22"` becomes `"0.31"`. One with an operator, such as `=0.22.0`, is not changed. Nothing else in a lockfile moves but what the new releases need.
+- **The full version of `sdo` that a mise.toml pins goes with them,** both the tool and the `?ref=v…` of the [tasks](#as-mise-tasks).
 - **A dependency on a path or on git is left alone,** and so are `latest` and `?ref=main`.
 - **The router is written again** where `sdo` wrote one, and each package that names one of these crates is checked with `cargo check --all-targets`, with its default features.
 - **A repository with a `changelog.d/` gets a fragment** with the versions, such as `changelog.d/unreleased/internal/askamastar-0.9.0.md`. What the move means to those who use the application is for a person to add.
 
 If a lockfile cannot have the latest of each and no other version, the command fails and changes nothing, and names the crate that needs the older one. Two versions of askama_datastar do not work together: markup from one is not markup to the other. If the result does not compile, the command fails and leaves the change to be finished, with what the crates' changelogs say between the two versions on stdout.
 
+It is for the latest `sdo` to make, since that writes the router: an older one refuses, and gives the command that runs the latest.
+
 With nothing to upgrade it succeeds and changes nothing, so a scheduled job can run it. `sdo upgrade --check` only lists what is behind, and exits with 0 when nothing is, 3 when something is, and 1 when it could not tell.
 
-A file that is generated from a crate and committed, such as a stylesheet that includes koan-kit-web's, is not generated again.
+A file that is generated from a crate and committed, such as a stylesheet that includes koan-kit-web's, is not generated again. Neither is a package checked for `wasm32`.
 
 ## Other languages
 

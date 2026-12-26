@@ -85,6 +85,14 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    // It writes the router as its own version does.
+    let own: Version = env!("CARGO_PKG_VERSION").parse()?;
+    ensure!(
+        own >= latest["sando"],
+        "this is sdo {own}, and the upgrade is for the latest to make: \
+         mise x github:radiosilence/sando@{} -- sdo upgrade",
+        latest["sando"]
+    );
     if let Err(error) = change(&manifests, &locks, &mise, &latest) {
         for (path, text) in manifests.iter().chain(&locks).chain(&mise) {
             fs::write(path, text).with_context(|| format!("restoring {}", path.display()))?;
@@ -102,7 +110,8 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
     for (module, text) in tracked("*.rs")? {
         let dir = module.with_extension("");
         if routes::is_written(&text) && dir.is_dir() {
-            crate::run_routes(&dir, Edit::Module)?;
+            crate::run_routes(&dir, Edit::Module)
+                .context("the change is left in place, without its router")?;
         }
     }
     for (manifest, _) in &manifests {
@@ -120,8 +129,8 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
         }
         status::say("Checking", manifest.display());
         let status = app::cargo()
-            .args(["check", "--all-targets", "--manifest-path"])
-            .arg(manifest)
+            .args(["check", "--all-targets"])
+            .current_dir(Path::new(".").join(dir))
             .status()
             .context("starting cargo")?;
         if !status.success() {
@@ -162,19 +171,26 @@ fn output(command: &mut Command) -> anyhow::Result<String> {
     String::from_utf8(stdout).context("reading what it wrote")
 }
 
-/// The latest release of each, as `cargo info` has it where there is no
-/// lockfile to answer from.
+/// The latest release of each, as `cargo info` has it from the home directory:
+/// where there is a lockfile it answers from that, and a configuration in a
+/// directory that others can write to would be theirs.
 fn latest() -> anyhow::Result<Latest> {
+    let home = env::home_dir().context("finding the home directory")?;
     let find = |name| {
         let said = output(
             app::cargo()
-                .args(["info", "--quiet", name])
-                .current_dir(env::temp_dir()),
+                .args(["info", "--quiet", "--color=never", name])
+                .current_dir(&home),
         )?;
         let version = said.lines().find_map(|line| line.strip_prefix("version: "));
         let version = version.and_then(|version| version.split(' ').next());
         let version = version.with_context(|| format!("cargo info names no version of {name}"))?;
-        Ok((name, version.parse()?))
+        let version: Version = version.parse()?;
+        ensure!(
+            version.pre.is_empty(),
+            "{name} {version} is not a release to move to"
+        );
+        Ok((name, version))
     };
     CRATES.into_iter().map(find).collect()
 }
@@ -224,16 +240,11 @@ fn change(manifests: &Files, locks: &Files, mise: &Files, latest: &Latest) -> an
         if behind.is_empty() {
             continue;
         }
-        let dir = path.with_file_name("");
-        let dir = if dir.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            &dir
-        };
+        let dir = Path::new(".").join(path.with_file_name(""));
         let status = app::cargo()
             .arg("update")
             .args(&behind)
-            .current_dir(dir)
+            .current_dir(&dir)
             .status()
             .context("starting cargo")?;
         ensure!(
@@ -241,18 +252,22 @@ fn change(manifests: &Files, locks: &Files, mise: &Files, latest: &Latest) -> an
             "cargo update failed ({status}) for {}",
             path.display()
         );
-        if let Some(held) = specs(behind_in(path, &read(path)?, latest)?).first() {
+        let now = read(path)?;
+        if let Some(held) = specs(behind_in(path, &now, latest)?).first() {
             let holders = output(
                 app::cargo()
                     .args([
                         "tree",
+                        "--color=never",
+                        "--workspace",
+                        "--all-features",
                         "--target=all",
                         "--depth=1",
                         "--prefix=none",
                         "--invert",
                         held,
                     ])
-                    .current_dir(dir),
+                    .current_dir(&dir),
             )?;
             let holders: Vec<_> = holders.lines().skip(1).collect();
             bail!(
@@ -261,6 +276,12 @@ fn change(manifests: &Files, locks: &Files, mise: &Files, latest: &Latest) -> an
                 holders.join(", ")
             );
         }
+        let datastars = now.matches("\nname = \"askama_datastar\"\n").count();
+        ensure!(
+            datastars < 2,
+            "{} would have askama_datastar from two sources",
+            path.display()
+        );
     }
     Ok(())
 }
@@ -286,7 +307,10 @@ fn manifest(text: &str, latest: &Latest) -> anyhow::Result<String> {
                 continue;
             };
             let required = version.as_str().unwrap_or_default();
-            if VersionReq::parse(required)?.matches(latest) {
+            // One with an operator is somebody's decision, and is left to hold.
+            if !required.starts_with(|first: char| first.is_ascii_digit())
+                || VersionReq::parse(required)?.matches(latest)
+            {
                 continue;
             }
             let numbers = latest.to_string();
