@@ -101,6 +101,7 @@ When something already listens on the address, which would answer for the app, `
 | `sdo dev [--port PORT] [--addr ADDR]` | Builds the app in debug mode and runs it behind a proxy on `[dev].addr` or `127.0.0.1:3000`, bringing each change into the open pages (below). |
 | `sdo check` | Validates `Sando.toml` and prints what it resolves to: the app, each locale's names, direction and prefix, and the expanded entries. It fails if the router of `[routes]` is not what its files say. |
 | `sdo routes [DIR]... [--check]` | Writes that router, and lists every address with its file and what answers there ([Routes](#routes)). |
+| `sdo upgrade [--check]` | Moves a repository to the latest askamastar, askama_datastar, koan-kit-web, sando and `sdo`, and checks that it compiles ([Upgrading](#upgrading)). |
 | `sdo build [--as KIND]` | Publishes the assets, builds the app in release mode and makes what is deployed, in `dist/` beside `Sando.toml`: `pages`, by running it and crawling it (below), or a `binary` or a `worker` ([Deploying](#deploying)). `--as` is over `[build].as`. |
 | `sdo serve [--port PORT] [--addr ADDR]` | Publishes the assets, builds the app in release mode and runs it on `[serve].addr` or `127.0.0.1:3000`. For running the production build locally; a deployment runs the app binary directly with the variables above. |
 | `sdo completions SHELL` | Prints a completion script for bash, zsh, fish, elvish or PowerShell. |
@@ -365,6 +366,22 @@ A debug build reads the manifest again when it changes, which is what lets `sdo 
 A constant exists only when `Sando.toml` sets what it holds, so code that uses `ORIGIN` against a configuration without `[site].origin` fails to compile. `examples/axum` is a whole site.
 
 Derivation runs only in the build script, and the display names it uses are ICU4X's unstable `icu_locale::names`, so sandō pins ICU4X exactly. A change there costs sandō a fix, never a running site a change.
+
+## Upgrading
+
+askamastar, askama_datastar, koan-kit-web, sando and `sdo` are released separately and used together, and a move to a new release of them is nearly always a change of versions alone. `sdo upgrade` makes that change in the whole repository it is started in, whether or not there is a `Sando.toml`:
+
+- **Each goes to its latest release, breaking ones included,** in every `Cargo.lock`. A requirement in a `Cargo.toml` is changed only where it does not admit that release, and keeps its form: `"0.22"` becomes `"0.31"`. Nothing else in a lockfile moves but what the new releases need.
+- **The version of `sdo` that a mise.toml pins goes with them,** both the tool and the `?ref=v…` of the [tasks](#as-mise-tasks).
+- **A dependency on a path or on git is left alone,** and so are `latest` and `?ref=main`.
+- **The router is written again** where `sdo` wrote one, and the packages that depend on what has moved are checked with `cargo check --all-targets`, with their default features.
+- **A repository with a `changelog.d/` gets a fragment,** `changelog.d/unreleased/internal/askamastar-0.9.0.md` for example, which gives the versions. What the move means to those who use the application is for a person to add.
+
+It fails, and changes nothing, when cargo finds no versions that go together or when a lockfile would have two versions of askama_datastar: their types are not each other's, so markup from one is not markup to the other. The error names the crate that needs the older one. When the result does not compile, the change stays in place to be finished, the command fails, and what the crates' changelogs say between the two versions is on stdout.
+
+With nothing to upgrade it succeeds and changes nothing, so a scheduled job can run it. `sdo upgrade --check` only lists what is behind, and exits with 0 when nothing is, 3 when something is, and 1 when it could not tell.
+
+What a step makes from a crate and is committed, such as a stylesheet compiled from koan-kit-web's, is not made again. An upgrade of the kit is followed by the site's own task for that.
 
 ## Other languages
 

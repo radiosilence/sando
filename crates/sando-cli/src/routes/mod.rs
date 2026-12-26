@@ -101,6 +101,11 @@ struct Directory<'a> {
     module: PathBuf,
 }
 
+/// Whether `text` is a module that `sdo` wrote.
+pub fn is_written(text: &str) -> bool {
+    text.starts_with(tree::WRITTEN)
+}
+
 /// Brings the module beside `dir` in line with the files in it, or says what is
 /// wrong with them.
 pub fn run(dir: &Path, edit: Edit) -> Result<Done, Problems> {
@@ -161,7 +166,7 @@ impl<'a> Directory<'a> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             text => text.map_err(|error| self.failed(&self.module, &error))?,
         };
-        if !text.trim().is_empty() && !text.starts_with(tree::WRITTEN) {
+        if !text.trim().is_empty() && !is_written(&text) {
             let why = format!(
                 "`sdo` writes this file from those in `{}/`, and somebody else wrote this one: \
                  move what it has elsewhere, and delete it",

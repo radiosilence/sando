@@ -39,17 +39,16 @@ percent-encoding.workspace = true
 # Where in a file each address is written.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 sando = { workspace = true, features = ["config", "pipeline"] }
+semver.workspace = true
 serde = { workspace = true }
 serde_json.workspace = true
 signal-hook.workspace = true
 syn = { version = "3.0.10", default-features = false, features = ["full", "parsing", "printing"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "time", "io-util", "fs"] }
 toml.workspace = true
 toml_edit = { version = "0.25.22", default-features = false, features = ["display", "parse"] }
 ureq.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 # `cargo binstall sando-cli` takes the release's archive rather than building.
 # The asset names are a contract with mise's `github:` backend too.
