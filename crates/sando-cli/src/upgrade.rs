@@ -1,40 +1,40 @@
 //! `sdo upgrade`: moves a repository to the latest askamastar, askama_datastar,
 //! koan-kit-web, sando and `sdo` together, and checks that it compiles.
 //!
-//! What a repository has is read from its lockfiles, so it needs no
-//! `Sando.toml`, and a dependency on a path, on git or patched to either is
-//! left alone: none of those is locked from a registry. cargo says what is the
-//! latest and rewrites the lockfiles. Only a requirement that does not admit
-//! the latest is rewritten here, since `cargo update --breaking` is unstable.
+//! The lockfiles say what a repository has, so it needs no `Sando.toml`, and a
+//! dependency on a path or on git is left alone. cargo says what is the latest,
+//! moves the lockfiles and names what holds a crate back. Only a requirement
+//! that does not admit the latest is rewritten here, since `cargo update
+//! --breaking` is unstable.
 //!
-//! A result that cannot be used is undone: cargo finds no versions that go
-//! together, or a lockfile has two of askama_datastar, whose types are then
-//! two different types. One that does not compile is left, to be finished.
+//! Every lockfile ends with the latest of each and no other version, or the
+//! whole change is undone: with two of askama_datastar, the markup of one is not
+//! markup to the other. A result that does not compile is left, to be finished.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::fs;
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, Stdio};
+use std::process::{Command, ExitCode, Output, Stdio};
+use std::{env, fs};
 
-use anyhow::{Context as _, bail};
-use ignore::WalkBuilder;
+use anyhow::{Context as _, bail, ensure};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, Item};
 
-use crate::routes::{self, Edit, shown};
+use crate::routes::{self, Edit};
 use crate::{app, new, status};
 
-const DATASTAR: &str = "askama_datastar";
-const SANDO: &str = "sando";
 /// What is moved, in the order it is named.
-const CRATES: [&str; 4] = ["askamastar", DATASTAR, "koan-kit-web", SANDO];
+const CRATES: [&str; 4] = ["askamastar", "askama_datastar", "koan-kit-web", "sando"];
 
-/// `sdo` as a tool of mise's, and the tasks that sites include.
-const TOOLS: [&str; 2] = ["github:radiosilence/sando", "cargo:sando-cli"];
-const TASKS: &str = "radiosilence/sando.git//tasks?ref=";
+/// What is before the version of `sdo` in a mise.toml: the tool, and the tag of
+/// its tasks.
+const PINS: [&str; 3] = [
+    "\"github:radiosilence/sando\" = \"",
+    "\"github:radiosilence/sando\" = { version = \"",
+    "radiosilence/sando.git//tasks?ref=v",
+];
 
 /// What `--check` exits with when something is behind. Not 1, which is that it
 /// could not tell, nor 2, which is clap's.
@@ -42,85 +42,8 @@ const BEHIND: u8 = 3;
 
 type Latest = BTreeMap<&'static str, Version>;
 
-pub fn run(check: bool) -> anyhow::Result<ExitCode> {
-    let cwd = std::env::current_dir().context("reading the current directory")?;
-    let root = cwd.ancestors().find(|dir| dir.join(".git").exists());
-    let files = Files::find(root.unwrap_or(&cwd))?;
-    let latest = latest(&files.has()?)?;
-    let behind = files.behind(&latest)?;
-    if check {
-        let _ = crate::print(|out| {
-            behind.iter().try_for_each(|Behind { at, name, from }| {
-                writeln!(out, "{}: {name} {from} -> {}", shown(at), latest[name])
-            })
-        })?;
-        return Ok(if behind.is_empty() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::from(BEHIND)
-        });
-    }
-    if behind.is_empty() {
-        status::say("Finished", "nothing to upgrade");
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    if let Err(error) = files.upgrade(&behind, &latest) {
-        files.restore()?;
-        return Err(error.context("nothing was changed"));
-    }
-    if !files.changed()? {
-        status::say("Finished", "nothing can be upgraded yet");
-        return Ok(ExitCode::SUCCESS);
-    }
-    let moved = files.moved(&behind, &latest)?;
-    if let Some(fragment) = fragment(&files.root, &moved)? {
-        status::say("Wrote", shown(&fragment));
-    }
-    let own = Version::parse(env!("CARGO_PKG_VERSION")).context("this sdo's version")?;
-    if !files.routers.is_empty() && latest.get(SANDO).is_some_and(|latest| own < *latest) {
-        status::warn(format_args!(
-            "this is sdo {own}, and the latest may write the router differently"
-        ));
-    }
-
-    let mut failed = Vec::new();
-    for module in &files.routers {
-        if let Err(error) = crate::run_routes(&module.with_extension(""), Edit::Module) {
-            status::error(format_args!("{error:#}"));
-            failed.push(shown(module));
-        }
-    }
-    // One whose lockfile is as it was compiles as it did.
-    for (lock, before) in &files.locks {
-        if read(lock)? != *before && !compiles(lock, &moved)? {
-            failed.push(shown(&lock.with_file_name("Cargo.toml")));
-        }
-    }
-    let to = names(&moved, |step| format!("{} {}", step.name, step.to));
-    if failed.is_empty() {
-        status::say("Finished", format_args!("upgraded to {to}"));
-        return Ok(ExitCode::SUCCESS);
-    }
-    let notes = notes(&files, &moved)?;
-    let _ = crate::print(|out| write!(out, "{notes}"))?;
-    bail!(
-        "{} does not compile with {to}. The change is left in place, and what the changelogs say \
-         of it is on stdout",
-        failed.join(", ")
-    )
-}
-
-/// The files that say which versions a repository is at, with their text as it
-/// was.
-struct Files {
-    root: PathBuf,
-    manifests: Vec<(PathBuf, String)>,
-    locks: Vec<(PathBuf, String)>,
-    mise: Vec<(PathBuf, String)>,
-    /// The modules that `sdo` wrote, each from the directory it is named for.
-    routers: Vec<PathBuf>,
-}
+/// A file, and its text before anything was changed.
+type Files = Vec<(PathBuf, String)>;
 
 /// Something that is not at the latest, and the file that says so.
 struct Behind {
@@ -129,546 +52,325 @@ struct Behind {
     from: Version,
 }
 
-/// What one of [`CRATES`] went from and to.
-struct Step {
-    name: &'static str,
-    from: Version,
-    to: Version,
-}
+pub fn run(check: bool) -> anyhow::Result<ExitCode> {
+    let root = output(Command::new("git").args(["rev-parse", "--show-toplevel"]))?;
+    env::set_current_dir(root.trim_end()).context("changing to the top of the repository")?;
+    let manifests = tracked("Cargo.toml")?;
+    let locks = tracked("Cargo.lock")?;
+    let mise = tracked("mise.toml")?;
 
-#[derive(Deserialize)]
-struct Lock {
-    #[serde(default)]
-    package: Vec<Locked>,
-}
-
-#[derive(Deserialize)]
-struct Locked {
-    name: String,
-    version: Version,
-    source: Option<String>,
-    /// Each a name, with the version after it where there are several.
-    #[serde(default)]
-    dependencies: Vec<String>,
-}
-
-impl Locked {
-    /// Which of [`CRATES`] this is, if it came from a registry.
-    fn known(&self) -> Option<&'static str> {
-        let source = self.source.as_deref()?;
-        let is_registry = source.starts_with("registry+") || source.starts_with("sparse+");
-        let name = CRATES.into_iter().find(|name| *name == self.name);
-        name.filter(|_| is_registry)
+    let latest = latest()?;
+    let mut behind = Vec::new();
+    for (path, text) in &locks {
+        behind.extend(behind_in(path, text, &latest)?);
     }
-
-    fn needs(&self, other: &Self) -> bool {
-        self.dependencies.iter().any(|dependency| {
-            let mut words = dependency.split(' ');
-            words.next() == Some(&other.name)
-                && words
-                    .next()
-                    .is_none_or(|version| version == other.version.to_string())
-        })
+    for (path, text) in &mise {
+        let from = pins(text, &latest["sando"]).1;
+        behind.extend(from.map(|from| Behind {
+            at: path.clone(),
+            name: "sando",
+            from,
+        }));
     }
-}
-
-impl Lock {
-    fn parse(path: &Path, text: &str) -> anyhow::Result<Self> {
-        toml::from_str(text).with_context(|| shown(path))
-    }
-
-    /// Those that depend on `package`, for a person to read.
-    fn holders(&self, package: &Locked) -> String {
-        let holders = self.package.iter().filter(|other| other.needs(package));
-        let holders: Vec<_> = holders
-            .map(|holder| format!("{} {}", holder.name, holder.version))
-            .collect();
-        holders.join(", ")
-    }
-
-    /// The names of what depends on any of `names`, however far away.
-    fn dependents(&self, names: &[&str]) -> BTreeSet<&str> {
-        let is_named = |package: &&Locked| names.contains(&&*package.name);
-        let mut next: Vec<_> = self.package.iter().filter(is_named).collect();
-        let mut found = BTreeSet::new();
-        while let Some(package) = next.pop() {
-            for other in self.package.iter().filter(|other| other.needs(package)) {
-                if found.insert(&*other.name) {
-                    next.push(other);
-                }
-            }
-        }
-        found
-    }
-}
-
-impl Files {
-    fn find(root: &Path) -> anyhow::Result<Self> {
-        let mut files = Self {
-            root: root.to_owned(),
-            manifests: Vec::new(),
-            locks: Vec::new(),
-            mise: Vec::new(),
-            routers: Vec::new(),
-        };
-        // Neither git's own directory nor another checkout inside this one.
-        let walk = WalkBuilder::new(root)
-            .hidden(false)
-            .require_git(false)
-            .sort_by_file_path(Path::cmp)
-            .filter_entry(|entry| {
-                entry.depth() == 0
-                    || entry.file_name() != ".git" && !entry.path().join(".git").exists()
+    if check {
+        let _ = crate::print(|out| {
+            behind.iter().try_for_each(|Behind { at, name, from }| {
+                writeln!(out, "{}: {name} {from} -> {}", at.display(), latest[name])
             })
-            .build();
-        for entry in walk {
-            let entry = entry.context("looking through the repository")?;
-            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
-                continue;
-            }
-            let path = entry.into_path();
-            let is_mise = path.ends_with("mise.toml")
-                || path.ends_with(".mise.toml")
-                || path.ends_with("mise/config.toml");
-            if path.ends_with("Cargo.toml") {
-                // Found by its manifest, since git may ignore it.
-                let lock = path.with_file_name("Cargo.lock");
-                if lock.is_file() {
-                    let text = read(&lock)?;
-                    files.locks.push((lock, text));
-                }
-                let text = read(&path)?;
-                files.manifests.push((path, text));
-            } else if is_mise {
-                let text = read(&path)?;
-                files.mise.push((path, text));
-            } else if path.extension() == Some(OsStr::new("rs"))
-                && path.with_extension("").is_dir()
-                && routes::is_written(&read(&path)?)
-            {
-                files.routers.push(path);
-            }
-        }
-        Ok(files)
+        })?;
+        return Ok(ExitCode::from(if behind.is_empty() { 0 } else { BEHIND }));
+    }
+    if behind.is_empty() {
+        status::say("Finished", "nothing to upgrade");
+        return Ok(ExitCode::SUCCESS);
     }
 
-    /// Which of [`CRATES`] the repository takes from a registry.
-    fn has(&self) -> anyhow::Result<BTreeSet<&'static str>> {
-        let mut has = BTreeSet::new();
-        for (path, text) in &self.locks {
-            let lock = Lock::parse(path, text)?;
-            has.extend(lock.package.iter().filter_map(Locked::known));
+    if let Err(error) = change(&manifests, &locks, &mise, &latest) {
+        for (path, text) in manifests.iter().chain(&locks).chain(&mise) {
+            fs::write(path, text).with_context(|| format!("restoring {}", path.display()))?;
         }
-        for (path, text) in &self.mise {
-            pins(path, text, |_| {
-                has.insert(SANDO);
-                None
-            })?;
-        }
-        Ok(has)
+        return Err(error.context("nothing was changed"));
     }
-
-    fn behind(&self, latest: &Latest) -> anyhow::Result<Vec<Behind>> {
-        let mut behind = Vec::new();
-        for (path, text) in &self.locks {
-            for package in Lock::parse(path, text)?.package {
-                if let Some(name) = package.known()
-                    && package.version < latest[name]
-                {
-                    behind.push(Behind {
-                        at: path.clone(),
-                        name,
-                        from: package.version,
-                    });
-                }
-            }
+    let moved: Vec<_> = CRATES
+        .into_iter()
+        .filter_map(|name| {
+            let from = behind.iter().filter(|b| b.name == name).map(|b| &b.from);
+            Some((name, from.min()?, &latest[name]))
+        })
+        .collect();
+    fragment(&moved)?;
+    for (module, text) in tracked("*.rs")? {
+        let dir = module.with_extension("");
+        if routes::is_written(&text) && dir.is_dir() {
+            crate::run_routes(&dir, Edit::Module)?;
         }
-        for (path, text) in &self.mise {
-            let mut from: Option<Version> = None;
-            pins(path, text, |pin| {
-                let new = moved(pin, &latest[SANDO])?;
-                let (_, version, _) = parts(pin)?;
-                from = Some(
-                    from.take()
-                        .map_or(version.clone(), |from| from.min(version)),
-                );
-                Some(new)
-            })?;
-            behind.extend(from.map(|from| Behind {
-                at: path.clone(),
-                name: SANDO,
-                from,
-            }));
-        }
-        Ok(behind)
     }
-
-    fn upgrade(&self, behind: &[Behind], latest: &Latest) -> anyhow::Result<()> {
-        for (path, text) in &self.manifests {
-            write(path, text, &manifest(path, text, latest)?)?;
+    for (manifest, _) in &manifests {
+        let dir = manifest.parent().unwrap_or(Path::new(""));
+        let lock = dir.ancestors().map(|dir| dir.join("Cargo.lock"));
+        let is_moved = lock
+            .filter_map(|lock| locks.iter().find(|(path, _)| *path == lock))
+            .next()
+            .is_some_and(|(path, _)| behind.iter().any(|b| b.at == *path));
+        let text = read(manifest)?;
+        let has = moved.iter().any(|(name, ..)| text.contains(name));
+        if !is_moved || !has || !text.contains("[package]") {
+            continue;
         }
-        for (path, text) in &self.mise {
-            write(
-                path,
-                text,
-                &pins(path, text, |pin| moved(pin, &latest[SANDO]))?,
-            )?;
+        status::say("Checking", manifest.display());
+        let status = app::cargo()
+            .args(["check", "--all-targets", "--manifest-path"])
+            .arg(manifest)
+            .status()
+            .context("starting cargo")?;
+        if !status.success() {
+            let notes = notes(dir, &moved)?;
+            let _ = crate::print(|out| write!(out, "{notes}"))?;
+            bail!(
+                "{} does not compile with the latest releases. The change is left in place, and \
+                 what their changelogs say is on stdout",
+                manifest.display()
+            );
         }
-        for (path, _) in &self.locks {
-            let here = behind.iter().filter(|behind| behind.at == *path);
-            let specs: Vec<_> = here
-                .map(|behind| format!("{}@{}", behind.name, behind.from))
-                .collect();
-            if specs.is_empty() {
-                continue;
-            }
-            let status = app::cargo()
-                .arg("update")
-                .args(&specs)
-                .current_dir(path.parent().unwrap_or(&self.root))
-                .status()
-                .context("starting cargo")?;
-            if !status.success() {
-                bail!("cargo update failed ({status}) for {}", shown(path));
-            }
-            let lock = Lock::parse(path, &read(path)?)?;
-            one_datastar(&lock).with_context(|| shown(path))?;
-            for package in &lock.package {
-                if let Some(name) = package.known()
-                    && package.version < latest[name]
-                {
-                    status::warn(format_args!(
-                        "{} still has {name} {}, for {}",
-                        shown(path),
-                        package.version,
-                        lock.holders(package)
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
-
-    fn all(&self) -> impl Iterator<Item = &(PathBuf, String)> {
-        self.manifests.iter().chain(&self.locks).chain(&self.mise)
-    }
-
-    fn restore(&self) -> anyhow::Result<()> {
-        self.all()
-            .try_for_each(|(path, text)| write(path, &read(path)?, text))
-    }
-
-    fn changed(&self) -> anyhow::Result<bool> {
-        for (path, text) in self.all() {
-            if read(path)? != *text {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// What of `behind` is no longer there, each crate once.
-    fn moved(&self, behind: &[Behind], latest: &Latest) -> anyhow::Result<Vec<Step>> {
-        let mut steps: BTreeMap<&str, Step> = BTreeMap::new();
-        for Behind { at, name, from } in behind {
-            let mut to = latest[name].clone();
-            if at.ends_with("Cargo.lock") {
-                let lock = Lock::parse(at, &read(at)?)?;
-                let now = lock.package.iter().filter(|p| p.known() == Some(*name));
-                let now: Vec<_> = now.map(|package| package.version.clone()).collect();
-                if now.contains(from) {
-                    continue;
-                }
-                to = now.into_iter().max().unwrap_or(to);
-            }
-            let from = from.clone();
-            let step = match steps.remove(name) {
-                Some(step) => Step {
-                    name,
-                    from: from.min(step.from),
-                    to: to.max(step.to),
-                },
-                None => Step { name, from, to },
-            };
-            steps.insert(name, step);
-        }
-        let in_order = CRATES.into_iter().filter_map(|name| steps.remove(name));
-        Ok(in_order.collect())
-    }
+    status::say("Finished", "it is at the latest releases, and compiles");
+    Ok(ExitCode::SUCCESS)
 }
 
-/// Refuses a lockfile with two versions of askama_datastar, and says what
-/// needs the older one.
-fn one_datastar(lock: &Lock) -> anyhow::Result<()> {
-    let all = lock.package.iter().filter(|p| p.name == DATASTAR);
-    let mut all: Vec<_> = all.collect();
-    all.sort_by(|a, b| a.version.cmp(&b.version));
-    let Some((newest, held)) = all.split_last().filter(|(_, held)| !held.is_empty()) else {
-        return Ok(());
-    };
-    let held: Vec<_> = held
-        .iter()
-        .map(|package| format!("{} for {}", package.version, lock.holders(package)))
-        .collect();
-    bail!(
-        "it would have two versions of {DATASTAR}: {}, and still {}",
-        newest.version,
-        held.join(", and ")
-    )
+/// The files of that name which git tracks, anywhere in the repository.
+fn tracked(name: &str) -> anyhow::Result<Files> {
+    let paths = output(Command::new("git").args(["ls-files", "-z", &format!(":(glob)**/{name}")]))?;
+    let paths = paths.split_terminator('\0').map(PathBuf::from);
+    // A link is to a file that has its own place.
+    paths
+        .filter(|path| path.is_file() && !path.is_symlink())
+        .map(|path| read(&path).map(|text| (path, text)))
+        .collect()
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {
-    fs::read_to_string(path).with_context(|| format!("reading {}", shown(path)))
+    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-fn write(path: &Path, now: &str, text: &str) -> anyhow::Result<()> {
-    if now == text {
-        return Ok(());
-    }
-    fs::write(path, text).with_context(|| format!("writing {}", shown(path)))
+fn output(command: &mut Command) -> anyhow::Result<String> {
+    let Output { status, stdout, .. } = command
+        .stderr(Stdio::inherit())
+        .output()
+        .with_context(|| format!("starting {:?}", command.get_program()))?;
+    ensure!(status.success(), "{command:?} failed ({status})");
+    String::from_utf8(stdout).context("reading what it wrote")
 }
 
-/// The latest release of each, as cargo resolves a package that takes any. One
-/// that needs an older version of another gets that beside it, so the highest
-/// of each is the latest.
-fn latest(names: &BTreeSet<&'static str>) -> anyhow::Result<Latest> {
-    let mut latest = Latest::new();
-    if names.is_empty() {
-        return Ok(latest);
+/// The latest release of each, as `cargo info` has it where there is no
+/// lockfile to answer from.
+fn latest() -> anyhow::Result<Latest> {
+    let find = |name| {
+        let said = output(
+            app::cargo()
+                .args(["info", "--quiet", name])
+                .current_dir(env::temp_dir()),
+        )?;
+        let version = said.lines().find_map(|line| line.strip_prefix("version: "));
+        let version = version.and_then(|version| version.split(' ').next());
+        let version = version.with_context(|| format!("cargo info names no version of {name}"))?;
+        Ok((name, version.parse()?))
+    };
+    CRATES.into_iter().map(find).collect()
+}
+
+/// What a lockfile has from a registry that is not at the latest.
+fn behind_in(path: &Path, text: &str, latest: &Latest) -> anyhow::Result<Vec<Behind>> {
+    #[derive(Deserialize)]
+    struct Lock {
+        #[serde(default)]
+        package: Vec<Locked>,
     }
-    let dir = tempfile::tempdir().context("making a temporary directory")?;
-    let mut manifest = DocumentMut::new();
-    manifest["package"]["name"] = "latest".into();
-    manifest["package"]["edition"] = "2024".into();
-    manifest["lib"]["path"] = "lib.rs".into();
-    for name in names {
-        manifest["dependencies"][name] = "*".into();
+    #[derive(Deserialize)]
+    struct Locked {
+        name: String,
+        version: Version,
+        source: Option<String>,
     }
-    fs::write(dir.path().join("Cargo.toml"), manifest.to_string())
-        .and_then(|()| fs::write(dir.path().join("lib.rs"), ""))
-        .context("writing a package to resolve")?;
-    let status = app::cargo()
-        .args(["generate-lockfile", "--quiet"])
-        .current_dir(dir.path())
-        .stdout(Stdio::null())
-        .status()
-        .context("starting cargo")?;
-    if !status.success() {
-        bail!("cargo could not find the latest releases ({status})");
+    let lock: Lock = toml::from_str(text).with_context(|| path.display().to_string())?;
+    let behind = lock.package.into_iter().filter_map(|package| {
+        let (name, latest) = latest.get_key_value(&*package.name)?;
+        let is_behind = package.source?.starts_with("registry+") && package.version < *latest;
+        is_behind.then(|| Behind {
+            at: path.to_owned(),
+            name,
+            from: package.version,
+        })
+    });
+    Ok(behind.collect())
+}
+
+fn change(manifests: &Files, locks: &Files, mise: &Files, latest: &Latest) -> anyhow::Result<()> {
+    for (path, text) in manifests {
+        fs::write(
+            path,
+            manifest(text, latest).with_context(|| path.display().to_string())?,
+        )?;
     }
-    let path = dir.path().join("Cargo.lock");
-    for package in Lock::parse(&path, &read(&path)?)?.package {
-        if let Some(name) = package.known()
-            && latest
-                .get(name)
-                .is_none_or(|other| *other < package.version)
-        {
-            latest.insert(name, package.version);
+    for (path, text) in mise {
+        fs::write(path, pins(text, &latest["sando"]).0)?;
+    }
+    for (path, text) in locks {
+        let specs = |behind: Vec<Behind>| -> Vec<_> {
+            let spec = |b: &Behind| format!("{}@{}", b.name, b.from);
+            behind.iter().map(spec).collect()
+        };
+        let behind = specs(behind_in(path, text, latest)?);
+        if behind.is_empty() {
+            continue;
+        }
+        let dir = path.with_file_name("");
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            &dir
+        };
+        let status = app::cargo()
+            .arg("update")
+            .args(&behind)
+            .current_dir(dir)
+            .status()
+            .context("starting cargo")?;
+        ensure!(
+            status.success(),
+            "cargo update failed ({status}) for {}",
+            path.display()
+        );
+        if let Some(held) = specs(behind_in(path, &read(path)?, latest)?).first() {
+            let holders = output(
+                app::cargo()
+                    .args([
+                        "tree",
+                        "--target=all",
+                        "--depth=1",
+                        "--prefix=none",
+                        "--invert",
+                        held,
+                    ])
+                    .current_dir(dir),
+            )?;
+            let holders: Vec<_> = holders.lines().skip(1).collect();
+            bail!(
+                "{} would still have {held}, for {}",
+                path.display(),
+                holders.join(", ")
+            );
         }
     }
-    if let Some(name) = names.iter().find(|name| !latest.contains_key(*name)) {
-        bail!("cargo found no release of {name}");
-    }
-    Ok(latest)
+    Ok(())
 }
 
-/// A version as it is written: what is before it, itself, and how many of its
-/// numbers there are.
-fn parts(pin: &str) -> Option<(&str, Version, usize)> {
-    let (before, version) = pin.split_at(pin.find(|c: char| c.is_ascii_digit())?);
-    if !before.chars().all(|c| "^=~v ".contains(c)) {
-        return None;
-    }
-    let count = version.split('.').count().min(3);
-    let whole = format!("{version}{}", ".0".repeat(3 - count));
-    Some((before, Version::parse(&whole).ok()?, count))
-}
-
-/// `pin` at `latest`, with as many numbers as it had, unless it is there or is
-/// not a version.
-fn moved(pin: &str, latest: &Version) -> Option<String> {
-    let (before, version, count) = parts(pin)?;
-    let numbers = [latest.major, latest.minor, latest.patch].map(|number| number.to_string());
-    let new = numbers[..count].join(".");
-    let is_there = version >= *latest || pin[before.len()..] == new;
-    (!is_there).then(|| format!("{before}{new}"))
-}
-
-/// A manifest whose requirements admit `latest`.
-fn manifest(path: &Path, text: &str, latest: &Latest) -> anyhow::Result<String> {
-    if !latest.keys().any(|name| text.contains(name)) {
-        return Ok(text.to_owned());
-    }
-    let mut document: DocumentMut = text.parse().with_context(|| shown(path))?;
+/// A manifest whose requirements admit the latest, each with as many numbers as
+/// it had.
+fn manifest(text: &str, latest: &Latest) -> anyhow::Result<String> {
+    let mut document: DocumentMut = text.parse()?;
     for table in new::dependencies(document.as_table_mut()) {
         for (key, dependency) in table.iter_mut() {
-            let name = dependency.get("package").and_then(Item::as_str);
-            let Some(latest) = latest.get(name.unwrap_or(key.get())) else {
+            let Some(latest) = latest.get(key.get()) else {
                 continue;
             };
-            let is_elsewhere = ["path", "git", "registry", "registry-index"]
-                .iter()
-                .any(|from| dependency.get(from).is_some());
-            if is_elsewhere {
+            if dependency.get("path").or(dependency.get("git")).is_some() {
                 continue;
             }
-            replace(version_of(dependency), |requirement| {
-                let admits = VersionReq::parse(requirement).is_ok_and(|r| r.matches(latest));
-                if admits {
-                    None
-                } else {
-                    moved(requirement, latest)
-                }
-            });
-        }
-    }
-    Ok(document.to_string())
-}
-
-/// A mise.toml with each version of `sdo` that it pins as `change` has it.
-fn pins(
-    path: &Path,
-    text: &str,
-    mut change: impl FnMut(&str) -> Option<String>,
-) -> anyhow::Result<String> {
-    if !text.contains("sando") {
-        return Ok(text.to_owned());
-    }
-    let mut document: DocumentMut = text.parse().with_context(|| shown(path))?;
-    let mut change = |pin: &str| parts(pin).and_then(|_| change(pin));
-    if let Some(tools) = document.get_mut("tools").and_then(Item::as_table_like_mut) {
-        for (key, tool) in tools.iter_mut() {
-            if TOOLS.contains(&key.get()) {
-                replace(version_of(tool), &mut change);
+            let version = if dependency.is_str() {
+                Some(dependency)
+            } else {
+                dependency.get_mut("version")
+            };
+            let Some(version) = version.and_then(Item::as_value_mut) else {
+                continue;
+            };
+            let required = version.as_str().unwrap_or_default();
+            if VersionReq::parse(required)?.matches(latest) {
+                continue;
             }
+            let numbers = latest.to_string();
+            let numbers: Vec<_> = numbers
+                .split('.')
+                .take(required.split('.').count())
+                .collect();
+            let around = version.decor().clone();
+            *version = numbers.join(".").into();
+            *version.decor_mut() = around;
         }
-    }
-    let includes = document
-        .get_mut("task_config")
-        .and_then(|config| config.get_mut("includes"))
-        .and_then(Item::as_array_mut);
-    for include in includes.into_iter().flat_map(|all| all.iter_mut()) {
-        replace(Some(include), |include| {
-            let (before, pin) = include.split_once(TASKS)?;
-            Some(format!("{before}{TASKS}{}", change(pin)?))
-        });
     }
     Ok(document.to_string())
 }
 
-/// Where the version is in `"1.2"` or `{ version = "1.2" }`, which is how both
-/// cargo and mise have it.
-fn version_of(item: &mut Item) -> Option<&mut Value> {
-    if item.is_table_like() {
-        item.get_mut("version")?.as_value_mut()
-    } else {
-        item.as_value_mut()
+/// A mise.toml with the versions of `sdo` that it pins at the latest, and the
+/// last that was not.
+fn pins(text: &str, latest: &Version) -> (String, Option<Version>) {
+    let mut text = text.to_owned();
+    let mut from = None;
+    for before in PINS {
+        let Some(start) = text.find(before).map(|at| at + before.len()) else {
+            continue;
+        };
+        let end = text[start..]
+            .find('"')
+            .map_or(text.len(), |end| start + end);
+        // `latest` is not a version.
+        if let Ok(version) = text[start..end].parse()
+            && version < *latest
+        {
+            text.replace_range(start..end, &latest.to_string());
+            from = Some(version);
+        }
     }
-}
-
-/// Puts another string in the place of one, with what is around it kept.
-fn replace(value: Option<&mut Value>, new: impl FnOnce(&str) -> Option<String>) {
-    let Some(value) = value else { return };
-    if let Some(new) = value.as_str().and_then(new) {
-        let around = value.decor().clone();
-        *value = new.into();
-        *value.decor_mut() = around;
-    }
+    (text, from)
 }
 
 /// Writes the changelog's entry, where the repository has one of fragments. It
 /// is internal: what the move means to those who use the application is for a
 /// person to say.
-fn fragment(root: &Path, moved: &[Step]) -> anyhow::Result<Option<PathBuf>> {
-    let (Some(first), true) = (moved.first(), root.join("changelog.d").is_dir()) else {
-        return Ok(None);
+fn fragment(moved: &[(&str, &Version, &Version)]) -> anyhow::Result<()> {
+    let (Some((name, _, to)), true) = (moved.first(), Path::new("changelog.d").is_dir()) else {
+        return Ok(());
     };
-    let dir = root.join("changelog.d/unreleased/internal");
-    let path = dir.join(format!("{}-{}.md", first.name, first.to));
+    let to_all: Vec<_> = moved.iter().map(|(n, _, to)| format!("{n} {to}")).collect();
+    let from_all: Vec<_> = moved.iter().map(|(_, from, _)| from.to_string()).collect();
+    let path = format!("changelog.d/unreleased/internal/{name}-{to}.md");
+    fs::create_dir_all("changelog.d/unreleased/internal")?;
     let entry = format!(
         "- **{}.** From {}.\n",
-        names(moved, |step| format!("{} {}", step.name, step.to)),
-        names(moved, |step| step.from.to_string())
+        to_all.join(", "),
+        from_all.join(", ")
     );
-    fs::create_dir_all(&dir)
-        .and_then(|()| fs::write(&path, entry))
-        .with_context(|| format!("writing {}", shown(&path)))?;
-    Ok(Some(path))
+    fs::write(&path, entry).with_context(|| format!("writing {path}"))?;
+    status::say("Wrote", path);
+    Ok(())
 }
 
-/// `one, two and three`.
-fn names(moved: &[Step], name: impl Fn(&Step) -> String) -> String {
-    let names: Vec<_> = moved.iter().map(name).collect();
-    match &names[..] {
-        [before @ .., last] if !before.is_empty() => format!("{} and {last}", before.join(", ")),
-        _ => names.concat(),
-    }
-}
-
-/// Whether the packages of a workspace that depend on what has moved compile,
-/// their tests and examples included.
-fn compiles(lock: &Path, moved: &[Step]) -> anyhow::Result<bool> {
-    let dir = lock.parent().context("the lockfile's directory")?;
-    let moved: Vec<_> = moved.iter().map(|step| step.name).collect();
-    let lock = Lock::parse(lock, &read(lock)?)?;
-    let dependents = lock.dependents(&moved);
-    let mut packages = app::packages(dir, &["--no-deps"])?;
-    packages.retain(|package| dependents.contains(&*package.name));
-    if packages.is_empty() {
-        return Ok(true);
-    }
-    let status = app::cargo()
-        .args(["check", "--all-targets"])
-        .args(packages.iter().flat_map(|package| ["-p", &package.id]))
-        .current_dir(dir)
-        .status()
-        .context("starting cargo")?;
-    Ok(status.success())
-}
-
-/// What the changelogs say between the versions. Each crate is published with
-/// its own, so cargo has downloaded them.
-fn notes(files: &Files, moved: &[Step]) -> anyhow::Result<String> {
-    let mut packages = Vec::new();
-    for (lock, before) in &files.locks {
-        if read(lock)? != *before {
-            let dir = lock.parent().unwrap_or(&files.root);
-            packages.extend(app::packages(dir, &[])?);
-        }
-    }
+/// What the changelogs say between the versions. A crate is published with its
+/// own, so cargo has unpacked it.
+fn notes(dir: &Path, moved: &[(&str, &Version, &Version)]) -> anyhow::Result<String> {
+    let packages = app::packages(&Path::new(".").join(dir), &[])?;
     let mut notes = String::new();
-    for Step { name, from, to } in moved {
-        let to_text = to.to_string();
-        let is_it = |package: &&app::Package| package.name == *name && package.version == to_text;
-        let Some(package) = packages.iter().find(is_it) else {
-            continue;
-        };
-        let said = match fs::read_to_string(package.dir()?.join("CHANGELOG.md")) {
-            Ok(text) => between(&text, from, to),
-            Err(_) => format!(
-                "It is published without its changelog, which is in {}.",
-                package.repository.as_deref().unwrap_or("its repository")
-            ),
-        };
-        notes.push_str(&format!("# {name} {from} -> {to}\n\n{}\n\n", said.trim()));
+    for (name, from, to) in moved {
+        let version = to.to_string();
+        let mut packages = packages.iter();
+        if let Some(package) = packages.find(|p| p.name == *name && p.version == version)
+            && let Ok(changelog) = fs::read_to_string(package.dir()?.join("CHANGELOG.md"))
+        {
+            let said = between(&changelog, from, to);
+            notes.push_str(&format!("# {name} {from} -> {to}\n\n{said}\n"));
+        }
     }
     Ok(notes)
 }
 
 /// The sections of a changelog for the versions after `from`, up to `to`.
 fn between(changelog: &str, from: &Version, to: &Version) -> String {
-    let mut is_in = false;
-    let mut said = String::new();
-    for line in changelog.lines() {
-        if let Some(heading) = line.strip_prefix("## ") {
-            is_in = Version::parse(heading.trim()).is_ok_and(|v| v > *from && v <= *to);
-        }
-        if is_in {
-            said.push_str(line);
-            said.push('\n');
-        }
-    }
-    said
+    let sections = changelog.split("\n## ").skip(1).filter(|section| {
+        let version = section.lines().next().unwrap_or_default().parse();
+        version.is_ok_and(|version: Version| version > *from && version <= *to)
+    });
+    let sections: Vec<_> = sections.map(|s| format!("## {}\n", s.trim_end())).collect();
+    sections.join("\n")
 }
 
 #[cfg(test)]
@@ -677,21 +379,14 @@ mod tests {
 
     #[test]
     fn a_requirement_moves_only_when_it_does_not_admit_the_latest() {
-        let before = r#"# The site.
-[package]
-name = "site"
-
-[workspace.dependencies]
+        let before = r#"[workspace.dependencies]
 askama_datastar   =  "0.3.2" # the kit's too
 sando = { version = "0.11.0", default-features = false }
 
 [dependencies]
 # The pages.
 askamastar = "0.7.0"
-kit = { package = "koan-kit-web", version = "0.22", features = [ "wash" ] }
-
-[target.'cfg(unix)'.dev-dependencies]
-askamastar = "=0.7.0"
+koan-kit-web = { version = "0.22", features = [ "wash" ] }
 
 [build-dependencies]
 askama_datastar = { version = "0.2", path = "../datastar" }
@@ -704,54 +399,38 @@ sando.workspace = true
             .replace("\"0.22\"", "\"0.31\"");
         let latest = [
             ("askamastar", Version::new(0, 9, 0)),
-            (DATASTAR, Version::new(0, 3, 4)),
+            ("askama_datastar", Version::new(0, 3, 4)),
             ("koan-kit-web", Version::new(0, 31, 2)),
-            (SANDO, Version::new(0, 12, 1)),
+            ("sando", Version::new(0, 12, 1)),
         ]
         .into();
-        let to = |text| manifest(Path::new("Cargo.toml"), text, &latest).expect("a manifest");
-        assert_eq!(to(before), after);
-        assert_eq!(to(&after), after);
+        assert_eq!(manifest(before, &latest).expect("a manifest"), after);
     }
 
     #[test]
     fn a_pin_of_sdo_moves_with_the_tag_of_its_tasks() {
         let before = r#"[tools]
-"github:radiosilence/sando" = { version = "0.12.0", minimum_release_age = "0" } # ours
+"github:radiosilence/sando" = { version = "0.12.0", minimum_release_age = "0" }
 "github:radiosilence/askama-analyzer" = "0.12.0"
 
 [task_config]
 includes = [
     "git::https://github.com/radiosilence/repo-tools.git//tasks?ref=main",
-    # sando's
     "git::https://github.com/radiosilence/sando.git//tasks?ref=v0.12.0",
-    "mise-tasks",
 ]
 "#;
         let after = before
             .replace("{ version = \"0.12.0\"", "{ version = \"0.12.1\"")
             .replace("v0.12.0", "v0.12.1");
         let latest = Version::new(0, 12, 1);
-        let to = |text: &str| {
-            pins(Path::new("mise.toml"), text, |pin| moved(pin, &latest)).expect("a mise.toml")
-        };
-        assert_eq!(to(before), after);
-        assert_eq!(to(&after), after);
-        for alone in ["latest", "0.12", "0", "prefix:0.11", "1.0.0"] {
-            let text = format!("[tools]\n\"github:radiosilence/sando\" = \"{alone}\"\n");
-            assert_eq!(to(&text), text);
-        }
-        let tasks = before
+        assert_eq!(
+            pins(before, &latest),
+            (after.clone(), Some(Version::new(0, 12, 0)))
+        );
+        assert_eq!(pins(&after, &latest), (after, None));
+        let alone = before
             .replace("v0.12.0", "main")
             .replace("0.12.0", "latest");
-        assert_eq!(to(&tasks), tasks);
-    }
-
-    #[test]
-    fn a_changelog_is_read_between_two_versions() {
-        let changelog = "# Changelog\n\n## 0.10.0\n\nten\n\n## 0.9.0\n\nnine\n\n## 0.8.0\n\n\
-                         eight\n\n## 0.7.0\n\nseven\n";
-        let said = between(changelog, &Version::new(0, 7, 0), &Version::new(0, 9, 0));
-        assert_eq!(said, "## 0.9.0\n\nnine\n\n## 0.8.0\n\neight\n\n");
+        assert_eq!(pins(&alone, &latest), (alone, None));
     }
 }

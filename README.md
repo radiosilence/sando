@@ -369,19 +369,19 @@ Derivation runs only in the build script, and the display names it uses are ICU4
 
 ## Upgrading
 
-askamastar, askama_datastar, koan-kit-web, sando and `sdo` are released separately and used together, and a move to a new release of them is nearly always a change of versions alone. `sdo upgrade` makes that change in the whole repository it is started in, whether or not there is a `Sando.toml`:
+askamastar, askama_datastar, koan-kit-web, sando and `sdo` are released separately and used together, and a move to a new release of them is nearly always a change of versions alone. `sdo upgrade` makes that change in the whole git repository it is started in, whether or not there is a `Sando.toml`:
 
 - **Each goes to its latest release, breaking ones included,** in every `Cargo.lock`. A requirement in a `Cargo.toml` is changed only where it does not admit that release, and keeps its form: `"0.22"` becomes `"0.31"`. Nothing else in a lockfile moves but what the new releases need.
 - **The version of `sdo` that a mise.toml pins goes with them,** both the tool and the `?ref=v…` of the [tasks](#as-mise-tasks).
 - **A dependency on a path or on git is left alone,** and so are `latest` and `?ref=main`.
-- **The router is written again** where `sdo` wrote one, and the packages that depend on what has moved are checked with `cargo check --all-targets`, with their default features.
-- **A repository with a `changelog.d/` gets a fragment,** `changelog.d/unreleased/internal/askamastar-0.9.0.md` for example, which gives the versions. What the move means to those who use the application is for a person to add.
+- **The router is written again** where `sdo` wrote one, and each package that names one of these crates is checked with `cargo check --all-targets`, with its default features.
+- **A repository with a `changelog.d/` gets a fragment** with the versions, such as `changelog.d/unreleased/internal/askamastar-0.9.0.md`. What the move means to those who use the application is for a person to add.
 
-It fails, and changes nothing, when cargo finds no versions that go together or when a lockfile would have two versions of askama_datastar: their types are not each other's, so markup from one is not markup to the other. The error names the crate that needs the older one. When the result does not compile, the change stays in place to be finished, the command fails, and what the crates' changelogs say between the two versions is on stdout.
+If a lockfile cannot have the latest of each and no other version, the command fails and changes nothing, and names the crate that needs the older one. Two versions of askama_datastar do not work together: markup from one is not markup to the other. If the result does not compile, the command fails and leaves the change to be finished, with what the crates' changelogs say between the two versions on stdout.
 
 With nothing to upgrade it succeeds and changes nothing, so a scheduled job can run it. `sdo upgrade --check` only lists what is behind, and exits with 0 when nothing is, 3 when something is, and 1 when it could not tell.
 
-What a step makes from a crate and is committed, such as a stylesheet compiled from koan-kit-web's, is not made again. An upgrade of the kit is followed by the site's own task for that.
+A file that is generated from a crate and committed, such as a stylesheet that includes koan-kit-web's, is not generated again.
 
 ## Other languages
 

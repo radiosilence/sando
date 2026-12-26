@@ -144,7 +144,6 @@ pub struct Package {
     /// What `cargo -p` takes for this package and no other.
     pub id: String,
     manifest_path: PathBuf,
-    pub repository: Option<String>,
 }
 
 impl Package {

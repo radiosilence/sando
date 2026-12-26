@@ -3,7 +3,6 @@
 //! releases that are a line of Rust each.
 
 use std::fs;
-use std::path::Path;
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
@@ -11,7 +10,8 @@ use tempfile::TempDir;
 /// A release: its name, its version, its dependencies and its code.
 type Release<'a> = (&'a str, &'a str, &'a str, &'a str);
 
-const OLD: [Release; 3] = [
+const OLD: [Release; 4] = [
+    ("sando", "0.12.0", "", ""),
     ("askama_datastar", "0.3.3", "", "pub struct Html;"),
     (
         "askamastar",
@@ -57,7 +57,6 @@ impl Repository {
             ),
         );
         made.release(&OLD);
-        made.write("site/.git/HEAD", "");
         made.write("site/Cargo.toml", MANIFEST);
         made.write("site/mise.toml", MISE);
         made.write(
@@ -87,6 +86,10 @@ impl Repository {
                 .output()
                 .expect("running cargo");
             assert!(output.status.success(), "{output:?}");
+        }
+        for args in [&["init", "--quiet"][..], &["add", "."]] {
+            let status = made.command("git").args(args).status();
+            assert!(status.expect("running git").success());
         }
         made.release(new);
         made
@@ -130,6 +133,9 @@ impl Repository {
             for entry in fs::read_dir(self.dir.path().join(&dir)).expect("a directory") {
                 let entry = entry.expect("an entry");
                 let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
+                if entry.file_name() == ".git" {
+                    continue;
+                }
                 if entry.path().is_dir() {
                     dirs.push(path);
                 } else {
@@ -212,8 +218,8 @@ fn everything_is_moved_together_and_then_there_is_nothing_to_do() {
     assert_eq!(made.read("site/mise.toml"), MISE);
     assert_eq!(
         made.read("site/changelog.d/unreleased/internal/askamastar-0.9.0.md"),
-        "- **askamastar 0.9.0, askama_datastar 0.3.4 and koan-kit-web 0.31.2.** \
-         From 0.7.0, 0.3.3 and 0.31.0.\n"
+        "- **askamastar 0.9.0, askama_datastar 0.3.4, koan-kit-web 0.31.2.** \
+         From 0.7.0, 0.3.3, 0.31.0.\n"
     );
     for lock in ["site/Cargo.lock", "site/docs/Cargo.lock"] {
         let lock = made.read(lock);
@@ -241,7 +247,9 @@ fn two_versions_of_askama_datastar_are_refused_and_nothing_is_changed() {
     assert_eq!(refused.status.code(), Some(1));
     let said = stderr(&refused);
     assert!(
-        said.contains("askama_datastar: 0.4.0, and still 0.3.3 for koan-kit-web 0.31.2"),
+        said.contains(
+            "Cargo.lock would still have askama_datastar@0.3.3, for koan-kit-web v0.31.2"
+        ),
         "{said}"
     );
     assert_eq!(made.everything(), before);
@@ -257,7 +265,7 @@ fn what_does_not_compile_is_left_with_what_the_changelogs_say() {
     assert!(made.read("site/Cargo.toml").contains("0.9.0"));
     let said = stderr(&failed);
     assert!(
-        said.contains("Cargo.toml does not compile with askamastar 0.9.0"),
+        said.contains("Cargo.toml does not compile with the latest releases"),
         "{said}"
     );
     let notes = stdout(&failed);
