@@ -61,7 +61,7 @@ impl Repository {
         made.write(
             "home/cargo",
             &format!(
-                "#!/bin/sh\n[ \"$1\" = info ] && exec cat \"$CARGO_HOME/latest/$3\"\nexec {:?} \"$@\"\n",
+                "#!/bin/sh\n[ \"$1 $3\" = \"info --color=never\" ] && exec cat \"$CARGO_HOME/latest/$4\"\nexec {:?} \"$@\"\n",
                 env!("CARGO")
             ),
         );
