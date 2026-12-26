@@ -79,7 +79,7 @@ pub fn build(project: &Project) -> anyhow::Result<Program> {
     }
 }
 
-fn cargo() -> Command {
+pub fn cargo() -> Command {
     Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 

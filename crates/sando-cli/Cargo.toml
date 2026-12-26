@@ -39,6 +39,7 @@ percent-encoding.workspace = true
 # Where in a file each address is written.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 sando = { workspace = true, features = ["config", "pipeline"] }
+semver.workspace = true
 serde = { workspace = true }
 serde_json.workspace = true
 signal-hook.workspace = true

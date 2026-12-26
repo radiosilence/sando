@@ -17,6 +17,7 @@ mod listen;
 mod new;
 mod routes;
 mod status;
+mod upgrade;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,7 @@ Examples:
   sdo dev --port 8080            The same, on another port
   sdo check                      Validate Sando.toml and show what it resolves to
   sdo routes                     Write the module of the routes, and list them
+  sdo upgrade                    Move to the latest askamastar and sando
   sdo build                      Prerender the site into dist/
   sdo build --as binary          One file, with the assets inside
   sdo serve --addr 0.0.0.0:8080  Run the release build, reachable from the network
@@ -101,6 +103,19 @@ same at every change.")]
         #[arg(value_name = "DIR", value_hint = ValueHint::DirPath)]
         dirs: Vec<PathBuf>,
         /// Write nothing, and fail if something would have to be.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Move the repository to the latest askamastar, askama_datastar,
+    /// koan-kit-web, sando and sdo, and check that it compiles.
+    #[command(after_help = "\
+It needs no Sando.toml. Every Cargo.toml, Cargo.lock and mise.toml of the
+repository is moved, but for dependencies on a path or on git, and `latest`.
+
+With --check it exits with 0 when nothing is behind, 3 when something is, and 1
+when it could not tell.")]
+    Upgrade {
+        /// Say what is behind, and change nothing.
         #[arg(long)]
         check: bool,
     },
@@ -218,6 +233,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             print(|out| found.iter().try_for_each(|done| list(out, &done.routes)))
         }
+        Command::Upgrade { check } => upgrade::run(check),
         Command::Build { kind } => {
             let (cwd, project) = discover()?;
             find_routes(&project, Edit::Module)?;

@@ -716,8 +716,9 @@ fn merge(whole: &mut dyn TableLike, more: &dyn TableLike) {
     }
 }
 
-/// Every table of dependencies in a manifest, those for some targets included.
-fn dependencies(manifest: &mut dyn TableLike) -> Vec<&mut dyn TableLike> {
+/// Every table of dependencies in a manifest, the workspace's and those for some
+/// targets included.
+pub fn dependencies(manifest: &mut dyn TableLike) -> Vec<&mut dyn TableLike> {
     let mut found = Vec::new();
     for (name, item) in manifest.iter_mut() {
         let Some(table) = item.as_table_like_mut() else {
@@ -725,6 +726,7 @@ fn dependencies(manifest: &mut dyn TableLike) -> Vec<&mut dyn TableLike> {
         };
         match name.get() {
             "dependencies" | "dev-dependencies" | "build-dependencies" => found.push(table),
+            "workspace" => found.extend(dependencies(table)),
             "target" => {
                 for (_, target) in table.iter_mut() {
                     found.extend(
