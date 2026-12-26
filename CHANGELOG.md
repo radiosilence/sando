@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0
+
+### Added
+
+- **`sdo upgrade` says what moved.** It names each crate with both versions and where its releases describe what they change, whether or not the result compiles.
+
+### Changed
+
+- **What `sdo new` writes is on askamastar 0.10.** Going back shows a page as it was left, a row that moves within a long list keeps its tick and its text, and a form leads back to its page where the browser sends no `Referer`.
+
 ## 0.13.0
 
 ### Added
