@@ -1,0 +1,1 @@
+- **What `sdo new` writes is on askamastar 0.10.** Going back shows a page as it was left, a row that moves within a long list keeps its tick and its text, and a form leads back to its page where the browser sends no `Referer`.
