@@ -113,7 +113,8 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
             .next()
             .is_some_and(|(path, _)| behind.iter().any(|b| b.at == *path));
         let text = read(manifest)?;
-        let has = moved.iter().any(|(name, ..)| text.contains(name));
+        // Any of them: what has moved may come by way of another.
+        let has = CRATES.iter().any(|name| text.contains(name));
         if !is_moved || !has || !text.contains("[package]") {
             continue;
         }
