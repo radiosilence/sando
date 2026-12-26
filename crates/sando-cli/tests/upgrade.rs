@@ -234,7 +234,11 @@ fn everything_is_moved_together_and_then_there_is_nothing_to_do() {
     );
     assert_eq!(made.everything(), before, "--check changes nothing");
 
-    assert!(made.upgrade(&[]).status.success());
+    let upgraded = made.upgrade(&[]);
+    assert!(upgraded.status.success());
+    let said = stderr(&upgraded);
+    let moved = "askamastar 0.7.0 -> 0.9.0, https://github.com/radiosilence/askamastar/releases";
+    assert!(said.contains(moved), "{said}");
     assert_eq!(
         made.read("site/Cargo.toml"),
         MANIFEST.replace("0.7.0", "0.9.0"),
