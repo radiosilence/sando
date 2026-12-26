@@ -1,0 +1,1 @@
+- **`sdo upgrade` says what moved.** It names each crate with both versions and where its releases describe what they change, whether or not the result compiles.

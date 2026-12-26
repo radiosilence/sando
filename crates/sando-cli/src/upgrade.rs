@@ -133,6 +133,12 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
             Some((name, from.min()?, &latest[name]))
         })
         .collect();
+    // A release can change how a page looks, which compiles.
+    for (name, from, to) in &moved {
+        let releases = CRATES.iter().find(|(of, _)| of == name);
+        let releases = releases.map_or("", |(_, releases)| releases);
+        status::say("Upgraded", format!("{name} {from} -> {to}, {releases}"));
+    }
     fragment(&moved)?;
     for (module, text) in tracked("*.rs")? {
         let dir = module.with_extension("");
@@ -161,11 +167,6 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
             .status()
             .context("starting cargo")?;
         if !status.success() {
-            for (name, releases) in CRATES {
-                if moved.iter().any(|(moved, ..)| *moved == name) {
-                    status::say("See", releases);
-                }
-            }
             bail!(
                 "{} does not compile with the latest releases. The change is left in place",
                 manifest.display()

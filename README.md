@@ -377,7 +377,9 @@ askamastar, askama_datastar, koan-kit-web, sando and `sdo` are released separate
 - **The router is written again** where `sdo` wrote one, and each package that names one of these crates is checked with `cargo check --all-targets`, with its default features.
 - **A repository with a `changelog.d/` gets a fragment** with the versions, such as `changelog.d/unreleased/internal/askamastar-0.9.0.md`. What the move means to those who use the application is for a person to add.
 
-If a lockfile cannot have the latest of each and no other version, the command fails and changes nothing, and names the crate that needs the older one. Two versions of askama_datastar do not work together: markup from one is not markup to the other. If the result does not compile, the command fails, leaves the change to be finished and says where the releases describe what they change. It does not start with changes to tracked files that are not committed, so running it again does not pass off such a result as done.
+If a lockfile cannot have the latest of each and no other version, the command fails and changes nothing, and names the crate that needs the older one. Two versions of askama_datastar do not work together: markup from one is not markup to the other. If the result does not compile, the command fails and leaves the change to be finished. It does not start with changes to tracked files that are not committed, so running it again does not pass off such a result as done.
+
+It says what moved, from which version to which, and where the releases describe what they change. That is worth reading when it compiles, too: a release of koan-kit-web can change how a page looks, which no check here notices.
 
 It is for the latest `sdo` to make, since that writes the router: an older one refuses, and gives the command that runs the latest.
 
