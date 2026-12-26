@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+### Added
+
+- **`sdo upgrade` moves a repository to the latest askamastar and sandō.** It takes askama_datastar, koan-kit-web and the pinned `sdo` with them, writes the router again, and checks that the result compiles. `--check` says what is behind.
+
+### Internal
+
+- **An issue is open while `main` is failing.** `main-red.yml` opens it when CI/CD fails there and closes it when it passes.
+
 ## 0.12.0
 
 ### Changed
