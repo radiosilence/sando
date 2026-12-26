@@ -49,7 +49,7 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
     let latest = latest(&files.has()?)?;
     let behind = files.behind(&latest)?;
     if check {
-        crate::print(|out| {
+        let _ = crate::print(|out| {
             behind.iter().try_for_each(|Behind { at, name, from }| {
                 writeln!(out, "{}: {name} {from} -> {}", shown(at), latest[name])
             })
@@ -103,7 +103,7 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let notes = notes(&files, &moved)?;
-    crate::print(|out| write!(out, "{notes}"))?;
+    let _ = crate::print(|out| write!(out, "{notes}"))?;
     bail!(
         "{} does not compile with {to}. The change is left in place, and what the changelogs say \
          of it is on stdout",
