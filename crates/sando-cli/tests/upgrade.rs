@@ -101,10 +101,8 @@ impl Repository {
                 .expect("running cargo");
             assert!(output.status.success(), "{output:?}");
         }
-        for args in [&["init", "--quiet"][..], &["add", "."]] {
-            let status = made.command("git").args(args).status();
-            assert!(status.expect("running git").success());
-        }
+        made.git("init --quiet");
+        made.commit();
         made.release(new);
         made
     }
@@ -124,11 +122,6 @@ impl Repository {
                 ),
             );
             self.write(&format!("{dir}/src/lib.rs"), code);
-            self.write(
-                &format!("{dir}/CHANGELOG.md"),
-                "# Changelog\n\n## 0.9.0\n\n- **Nine.**\n\n## 0.8.0\n\n- **Eight.**\n\n\
-                 ## 0.7.0\n\n- **Seven.**\n",
-            );
             self.write(&format!("{dir}/.cargo-checksum.json"), "{\"files\":{}}");
         }
     }
@@ -163,6 +156,19 @@ impl Repository {
         }
         all.sort();
         all
+    }
+
+    fn git(&self, args: &str) {
+        let status = self.command("git").args(args.split(' ')).status();
+        assert!(status.expect("running git").success(), "git {args}");
+    }
+
+    fn commit(&self) {
+        self.git("add .");
+        self.git(
+            "-c user.name=site -c user.email=site@localhost -c commit.gpgSign=false \
+             -c core.hooksPath=/dev/null commit --quiet --message=site",
+        );
     }
 
     /// A command whose cargo has this registry and no other.
@@ -246,6 +252,7 @@ fn everything_is_moved_together_and_then_there_is_nothing_to_do() {
     }
     assert!(!made.read("site/src/routes.rs").contains("some time ago"));
 
+    made.commit();
     let after = made.everything();
     for args in [&["--check"][..], &[]] {
         let again = made.upgrade(args);
@@ -272,6 +279,14 @@ fn two_versions_of_askama_datastar_are_refused_and_nothing_is_changed() {
         "{said}"
     );
     assert_eq!(made.everything(), before);
+
+    made.git("rm --quiet --cached Cargo.lock docs/Cargo.lock");
+    let untold = made.upgrade(&["--check"]);
+    assert_eq!(
+        untold.status.code(),
+        Some(1),
+        "no lockfile says what it has"
+    );
 }
 
 #[test]
@@ -287,12 +302,15 @@ fn what_does_not_compile_is_left_with_what_the_changelogs_say() {
         said.contains("Cargo.toml does not compile with the latest releases"),
         "{said}"
     );
-    let notes = stdout(&failed);
     assert!(
-        notes.starts_with(
-            "# askamastar 0.7.0 -> 0.9.0\n\n## 0.9.0\n\n- **Nine.**\n\n## 0.8.0\n\n- **Eight.**\n"
-        ),
-        "{notes}"
+        said.contains("askamastar/releases") && !said.contains("koan-kit-web/"),
+        "{said}"
     );
-    assert!(!notes.contains("Seven"), "{notes}");
+
+    // It is at the latest now, and compiles no better.
+    let before = made.everything();
+    let again = made.upgrade(&[]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(stderr(&again).contains("not committed"));
+    assert_eq!(made.everything(), before);
 }

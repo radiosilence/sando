@@ -25,8 +25,23 @@ use toml_edit::{DocumentMut, Item};
 use crate::routes::{self, Edit};
 use crate::{app, new, status};
 
-/// What is moved, in the order it is named.
-const CRATES: [&str; 4] = ["askamastar", "askama_datastar", "koan-kit-web", "sando"];
+/// What is moved, in the order it is named, and where its releases say what
+/// they change.
+const CRATES: [(&str, &str); 4] = [
+    (
+        "askamastar",
+        "https://github.com/radiosilence/askamastar/releases",
+    ),
+    (
+        "askama_datastar",
+        "https://github.com/radiosilence/askama-datastar/releases",
+    ),
+    (
+        "koan-kit-web",
+        "https://github.com/radiosilence/koan/blob/main/koan-kit-web/CHANGELOG.md",
+    ),
+    ("sando", "https://github.com/radiosilence/sando/releases"),
+];
 
 /// What is before the version of `sdo` in a mise.toml: the tool, and the tag of
 /// its tasks.
@@ -55,8 +70,20 @@ struct Behind {
 pub fn run(check: bool) -> anyhow::Result<ExitCode> {
     let root = output(Command::new("git").args(["rev-parse", "--show-toplevel"]))?;
     env::set_current_dir(root.trim_end()).context("changing to the top of the repository")?;
+    // An upgrade that did not compile is at the latest too, so that a second run
+    // would find nothing to do and pass it.
+    let status = ["status", "--porcelain", "--untracked-files=no"];
+    ensure!(
+        check || output(Command::new("git").args(status))?.is_empty(),
+        "there are changes that are not committed, which may be an upgrade that did not compile: \
+         commit them or undo them first"
+    );
     let manifests = tracked("Cargo.toml")?;
     let locks = tracked("Cargo.lock")?;
+    ensure!(
+        !locks.is_empty(),
+        "git tracks no Cargo.lock, which says what the repository has"
+    );
     let mise = tracked("mise.toml")?;
 
     let latest = latest()?;
@@ -101,7 +128,7 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
     }
     let moved: Vec<_> = CRATES
         .into_iter()
-        .filter_map(|name| {
+        .filter_map(|(name, _)| {
             let from = behind.iter().filter(|b| b.name == name).map(|b| &b.from);
             Some((name, from.min()?, &latest[name]))
         })
@@ -123,7 +150,7 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
             .is_some_and(|(path, _)| behind.iter().any(|b| b.at == *path));
         let text = read(manifest)?;
         // Any of them: what has moved may come by way of another.
-        let has = CRATES.iter().any(|name| text.contains(name));
+        let has = CRATES.iter().any(|(name, _)| text.contains(name));
         if !is_moved || !has || !text.contains("[package]") {
             continue;
         }
@@ -134,11 +161,13 @@ pub fn run(check: bool) -> anyhow::Result<ExitCode> {
             .status()
             .context("starting cargo")?;
         if !status.success() {
-            let notes = notes(dir, &moved)?;
-            let _ = crate::print(|out| write!(out, "{notes}"))?;
+            for (name, releases) in CRATES {
+                if moved.iter().any(|(moved, ..)| *moved == name) {
+                    status::say("See", releases);
+                }
+            }
             bail!(
-                "{} does not compile with the latest releases. The change is left in place, and \
-                 what their changelogs say is on stdout",
+                "{} does not compile with the latest releases. The change is left in place",
                 manifest.display()
             );
         }
@@ -176,23 +205,33 @@ fn output(command: &mut Command) -> anyhow::Result<String> {
 /// directory that others can write to would be theirs.
 fn latest() -> anyhow::Result<Latest> {
     let home = env::home_dir().context("finding the home directory")?;
-    let find = |name| {
+    let find = |(name, _)| {
         let said = output(
             app::cargo()
                 .args(["info", "--quiet", "--color=never", name])
                 .current_dir(&home),
         )?;
-        let version = said.lines().find_map(|line| line.strip_prefix("version: "));
-        let version = version.and_then(|version| version.split(' ').next());
-        let version = version.with_context(|| format!("cargo info names no version of {name}"))?;
-        let version: Version = version.parse()?;
-        ensure!(
-            version.pre.is_empty(),
-            "{name} {version} is not a release to move to"
-        );
+        let version = latest_in(&said).with_context(|| format!("the latest {name}"))?;
         Ok((name, version))
     };
     CRATES.into_iter().map(find).collect()
+}
+
+/// The version in what `cargo info` says. It says `0.3.3 (latest 0.3.5)` when
+/// the latest needs a later Rust than the one that is running.
+fn latest_in(said: &str) -> anyhow::Result<Version> {
+    let version = said.lines().find_map(|line| line.strip_prefix("version: "));
+    let version = version.context("cargo info names no version")?;
+    ensure!(
+        !version.contains("(latest "),
+        "this Rust is too old for it: {version}"
+    );
+    let version: Version = version.parse()?;
+    ensure!(
+        version.pre.is_empty(),
+        "{version} is not a release to move to"
+    );
+    Ok(version)
 }
 
 /// What a lockfile has from a registry that is not at the latest.
@@ -308,7 +347,7 @@ fn manifest(text: &str, latest: &Latest) -> anyhow::Result<String> {
             };
             let required = version.as_str().unwrap_or_default();
             // One with an operator is somebody's decision, and is left to hold.
-            if !required.starts_with(|first: char| first.is_ascii_digit())
+            if !required.chars().all(|c| c.is_ascii_digit() || c == '.')
                 || VersionReq::parse(required)?.matches(latest)
             {
                 continue;
@@ -370,34 +409,6 @@ fn fragment(moved: &[(&str, &Version, &Version)]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the changelogs say between the versions. A crate is published with its
-/// own, so cargo has unpacked it.
-fn notes(dir: &Path, moved: &[(&str, &Version, &Version)]) -> anyhow::Result<String> {
-    let packages = app::packages(&Path::new(".").join(dir), &[])?;
-    let mut notes = String::new();
-    for (name, from, to) in moved {
-        let version = to.to_string();
-        let mut packages = packages.iter();
-        if let Some(package) = packages.find(|p| p.name == *name && p.version == version)
-            && let Ok(changelog) = fs::read_to_string(package.dir()?.join("CHANGELOG.md"))
-        {
-            let said = between(&changelog, from, to);
-            notes.push_str(&format!("# {name} {from} -> {to}\n\n{said}\n"));
-        }
-    }
-    Ok(notes)
-}
-
-/// The sections of a changelog for the versions after `from`, up to `to`.
-fn between(changelog: &str, from: &Version, to: &Version) -> String {
-    let sections = changelog.split("\n## ").skip(1).filter(|section| {
-        let version = section.lines().next().unwrap_or_default().parse();
-        version.is_ok_and(|version: Version| version > *from && version <= *to)
-    });
-    let sections: Vec<_> = sections.map(|s| format!("## {}\n", s.trim_end())).collect();
-    sections.join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,6 +428,10 @@ koan-kit-web = { version = "0.22", features = [ "wash" ] }
 askama_datastar = { version = "0.2", path = "../datastar" }
 koan-kit-web = { git = "https://example.com/kit", version = "0.21" }
 sando.workspace = true
+
+[dev-dependencies]
+askamastar = "0.7.1, <0.9"
+koan-kit-web = "=0.21.0"
 "#;
         let after = before
             .replace("0.7.0", "0.9.0")
@@ -430,6 +445,19 @@ sando.workspace = true
         ]
         .into();
         assert_eq!(manifest(before, &latest).expect("a manifest"), after);
+    }
+
+    #[test]
+    fn a_release_that_needs_a_later_rust_is_not_passed_over() {
+        // Of cargo 1.95.0.
+        let said = "cargo-platform\nCargo's representation of a target platform.\n\
+                    version: 0.3.3 (latest 0.3.5)\nlicense: MIT OR Apache-2.0\nrust-version: 1.91\n\
+                    documentation: https://docs.rs/cargo-platform\n\
+                    repository: https://github.com/rust-lang/cargo\n\
+                    crates.io: https://crates.io/crates/cargo-platform/0.3.3\n";
+        assert!(latest_in(said).is_err());
+        let said = said.replace(" (latest 0.3.5)", "");
+        assert_eq!(latest_in(&said).expect("a version"), Version::new(0, 3, 3));
     }
 
     #[test]

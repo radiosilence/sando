@@ -139,10 +139,9 @@ pub fn cargo_build(
 /// A package, as cargo describes it.
 #[derive(Deserialize)]
 pub struct Package {
-    pub name: String,
-    pub version: String,
+    name: String,
     /// What `cargo -p` takes for this package and no other.
-    pub id: String,
+    id: String,
     manifest_path: PathBuf,
 }
 
@@ -155,22 +154,12 @@ impl Package {
 
 /// The package `name`, in the workspace `root` is in.
 pub fn find_package(root: &Path, name: &str) -> anyhow::Result<Package> {
-    packages(root, &["--no-deps"])?
-        .into_iter()
-        .find(|package| package.name == name)
-        .with_context(|| format!("cargo metadata lists no package {name}"))
-}
-
-/// The packages of the workspace `root` is in and, unless `--no-deps` is among
-/// `args`, all that they depend on.
-pub fn packages(root: &Path, args: &[&str]) -> anyhow::Result<Vec<Package>> {
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
     }
     let output = cargo()
-        .args(["metadata", "--format-version", "1"])
-        .args(args)
+        .args(["metadata", "--format-version", "1", "--no-deps"])
         .current_dir(root)
         .stderr(Stdio::inherit())
         .output()
@@ -180,7 +169,11 @@ pub fn packages(root: &Path, args: &[&str]) -> anyhow::Result<Vec<Package>> {
     }
     let metadata: Metadata =
         serde_json::from_slice(&output.stdout).context("reading cargo metadata")?;
-    Ok(metadata.packages)
+    metadata
+        .packages
+        .into_iter()
+        .find(|package| package.name == name)
+        .with_context(|| format!("cargo metadata lists no package {name}"))
 }
 
 /// The one binary cargo built, of those it named (name, path).

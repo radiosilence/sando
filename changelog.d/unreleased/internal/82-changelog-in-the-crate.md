@@ -1,1 +1,0 @@
-- **`sando` is published with its changelog.** `sdo upgrade` reads it there when a new version does not compile.
