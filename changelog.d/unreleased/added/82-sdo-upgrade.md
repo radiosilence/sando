@@ -1,0 +1,1 @@
+- **`sdo upgrade` moves a repository to the latest askamastar and sandō.** It takes askama_datastar, koan-kit-web and the pinned `sdo` with them, writes the router again, and checks that the result compiles. `--check` says what is behind.
