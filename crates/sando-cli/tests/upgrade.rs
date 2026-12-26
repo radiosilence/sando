@@ -2,7 +2,8 @@
 //! registry of its own: a directory that cargo takes for crates.io, with
 //! releases that are a line of Rust each.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
@@ -56,6 +57,19 @@ impl Repository {
                 registry.display().to_string()
             ),
         );
+        // `cargo info` asks no directory, so this answers in its place.
+        made.write(
+            "home/cargo",
+            &format!(
+                "#!/bin/sh\n[ \"$1\" = info ] && exec cat \"$CARGO_HOME/latest/$3\"\nexec {:?} \"$@\"\n",
+                env!("CARGO")
+            ),
+        );
+        fs::set_permissions(
+            made.dir.path().join("home/cargo"),
+            Permissions::from_mode(0o755),
+        )
+        .expect("making it executable");
         made.release(&OLD);
         made.write("site/Cargo.toml", MANIFEST);
         made.write("site/mise.toml", MISE);
@@ -98,6 +112,10 @@ impl Repository {
     fn release(&self, releases: &[Release]) {
         for (name, version, dependencies, code) in releases {
             let dir = format!("registry/{name}-{version}");
+            self.write(
+                &format!("home/latest/{name}"),
+                &format!("{name}\nversion: {version}\n"),
+            );
             self.write(
                 &format!("{dir}/Cargo.toml"),
                 &format!(
@@ -152,6 +170,7 @@ impl Repository {
         let mut command = Command::new(program);
         command
             .env("CARGO_HOME", self.dir.path().join("home"))
+            .env("CARGO", self.dir.path().join("home/cargo"))
             .env("CARGO_TARGET_DIR", self.dir.path().join("target"))
             .current_dir(self.dir.path().join("site"));
         command
