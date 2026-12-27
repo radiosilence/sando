@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.1
+
+### Internal
+
+- **askamastar 0.11.0.** From 0.10.0.
+
 ## 0.14.0
 
 ### Added
