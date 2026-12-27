@@ -14,7 +14,7 @@ Work in pull requests, squash-merged. Commits are signed. Merge `main` into a br
 
 ## Changelog
 
-Every PR but Dependabot's adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is written only by the release (`mise run release` runs `changelog.py --release`): a pull request adds its fragment and leaves `CHANGELOG.md` alone, so two open PRs never conflict over it. `mise run changelog --stdout` previews it. `mise run changelog` and `mise run changelog:test` are kōan's, byte for byte.
+Every PR adds one fragment, `changelog.d/unreleased/<section>/<pr>-<slug>.md`, one line: `- **Lead.** Detail.` `CHANGELOG.md` is written only by the release (`mise run release` runs `changelog.py --release`): a pull request adds its fragment and leaves `CHANGELOG.md` alone, so two open PRs never conflict over it. `mise run changelog --stdout` previews it. `mise run changelog` and `mise run changelog:test` are kōan's, byte for byte.
 
 ## Releasing
 
