@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.3
+
+### Internal
+
+- **Cargo dependencies updated.** `notify`, `tokio`.
+- **Cargo dependencies updated.** `askamastar`.
+
 ## 0.14.2
 
 ### Internal
